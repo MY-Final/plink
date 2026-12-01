@@ -1,0 +1,167 @@
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../models/transaction_model.dart';
+import '../../models/transaction_type.dart';
+import '../../state/ledger_controller.dart';
+import '../../theme/app_theme.dart';
+import '../../utils/formatters.dart';
+
+/// Unified single transaction row shared across Home Bills, Search results, and Stats drill-down sheets.
+class TransactionTile extends StatelessWidget {
+  const TransactionTile({
+    super.key,
+    required this.transaction,
+    required this.controller,
+    required this.onTap,
+    this.onDelete,
+    this.showFullDate = false,
+  });
+
+  final TransactionModel transaction;
+  final LedgerController controller;
+  final VoidCallback onTap;
+  final VoidCallback? onDelete;
+  final bool showFullDate;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final category = controller.categoryById(transaction.categoryId);
+    final account = controller.accountById(transaction.accountId);
+    final toAccount = transaction.toAccountId != null
+        ? controller.accountById(transaction.toAccountId!)
+        : null;
+    final isIncome = transaction.type == TransactionType.income;
+    final isTransfer = transaction.type == TransactionType.transfer;
+    final sign = isTransfer ? '' : (isIncome ? '+' : '-');
+    final amountText = controller.privacyMode
+        ? '****'
+        : '$sign${LedgerFormatters.formatAmount(transaction.amount)}';
+
+    final timePart = showFullDate
+        ? '${LedgerFormatters.formatGroupDate(transaction.dateTime, controller.now)} ${LedgerFormatters.formatTime(transaction.dateTime)}'
+        : LedgerFormatters.formatTime(transaction.dateTime);
+    final subtitleText = isTransfer && toAccount != null
+        ? '${account.name} → ${toAccount.name} · $timePart'
+        : '${category.name} · $timePart';
+    final accountTag = isTransfer ? '账户转账' : account.name;
+
+    final row = InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: category.containerColor,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Icon(
+                  category.icon,
+                  size: 20,
+                  color: category.iconColor,
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    transaction.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w500,
+                      color: colorScheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitleText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w400,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  amountText,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                    color: isIncome
+                        ? const Color(0xFF146C2E)
+                        : isTransfer
+                            ? colorScheme.tertiary
+                            : colorScheme.onSurface,
+                  ).merge(AppTheme.tabularStyle),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  accountTag,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w400,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (onDelete == null) return row;
+
+    return Dismissible(
+      key: ValueKey<String>(transaction.id),
+      direction: DismissDirection.endToStart,
+      onDismissed: (_) => onDelete!(),
+      background: DecoratedBox(
+        decoration: BoxDecoration(color: colorScheme.errorContainer),
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 22),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  LucideIcons.trash2,
+                  size: 18,
+                  color: colorScheme.onErrorContainer,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '删除',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w500,
+                    color: colorScheme.onErrorContainer,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      child: row,
+    );
+  }
+}
