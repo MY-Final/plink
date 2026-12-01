@@ -552,99 +552,261 @@ class _RoleEditorFormState extends State<_RoleEditorForm> {
     widget.onSaved();
   }
 
+  void _applyPreset(String presetKey) {
+    HapticFeedback.selectionClick();
+    final r = _draft.value;
+    switch (presetKey) {
+      case 'admin':
+        _draft.value = r.copyWith(
+          canViewAllTransactions: true,
+          canViewTotalAssets: true,
+          canCreateTransaction: true,
+          canEditOwnTransaction: true,
+          canEditAllTransactions: true,
+          canTransfer: true,
+          canManageAccountsAndBudget: true,
+          canManageMembers: true,
+          isElderFriendlyMode: false,
+        );
+      case 'standard':
+        _draft.value = r.copyWith(
+          canViewAllTransactions: true,
+          canViewTotalAssets: true,
+          canCreateTransaction: true,
+          canEditOwnTransaction: true,
+          canEditAllTransactions: false,
+          canTransfer: true,
+          canManageAccountsAndBudget: false,
+          canManageMembers: false,
+          isElderFriendlyMode: false,
+        );
+      case 'elder':
+        _draft.value = r.copyWith(
+          canViewAllTransactions: true,
+          canViewTotalAssets: true,
+          canCreateTransaction: false,
+          canEditOwnTransaction: false,
+          canEditAllTransactions: false,
+          canTransfer: false,
+          canManageAccountsAndBudget: false,
+          canManageMembers: false,
+          isElderFriendlyMode: true,
+        );
+      case 'restricted':
+        _draft.value = r.copyWith(
+          canViewAllTransactions: false,
+          canViewTotalAssets: false,
+          canCreateTransaction: true,
+          canEditOwnTransaction: true,
+          canEditAllTransactions: false,
+          canTransfer: false,
+          canManageAccountsAndBudget: false,
+          canManageMembers: false,
+          isElderFriendlyMode: false,
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextField(
-            controller: _nameController,
-            decoration: const InputDecoration(
-              labelText: '角色名称',
-              hintText: '例如：财务审核员、实习生、长辈关怀',
-              border: OutlineInputBorder(),
-            ),
+          Row(
+            children: [
+              Expanded(
+                flex: 5,
+                child: TextField(
+                  controller: _nameController,
+                  decoration: const InputDecoration(
+                    labelText: '角色名称',
+                    hintText: '如：出纳',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 6,
+                child: TextField(
+                  controller: _descController,
+                  decoration: const InputDecoration(
+                    labelText: '简短备注',
+                    hintText: '如：防篡改',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _descController,
-            decoration: const InputDecoration(
-              labelText: '职责说明',
-              hintText: '一句话描述该角色的边界',
-              border: OutlineInputBorder(),
-            ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Text(
+                '快捷套用',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _PresetPill(
+                        label: '全权',
+                        onTap: () => _applyPreset('admin'),
+                      ),
+                      const SizedBox(width: 6),
+                      _PresetPill(
+                        label: '标准记账',
+                        onTap: () => _applyPreset('standard'),
+                      ),
+                      const SizedBox(width: 6),
+                      _PresetPill(
+                        label: '只读长辈',
+                        onTap: () => _applyPreset('elder'),
+                      ),
+                      const SizedBox(width: 6),
+                      _PresetPill(
+                        label: '仅看本人',
+                        onTap: () => _applyPreset('restricted'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           ValueListenableBuilder<MemberRoleConfig>(
             valueListenable: _draft,
             builder: (context, r, _) {
+              final tiles = <({
+                IconData icon,
+                String label,
+                bool active,
+                VoidCallback onTap,
+              })>[
+                (
+                  icon: LucideIcons.eye,
+                  label: '看全账本',
+                  active: r.canViewAllTransactions,
+                  onTap: () => _draft.value = r.copyWith(
+                    canViewAllTransactions: !r.canViewAllTransactions,
+                  ),
+                ),
+                (
+                  icon: LucideIcons.wallet,
+                  label: '看总资产',
+                  active: r.canViewTotalAssets,
+                  onTap: () => _draft.value = r.copyWith(
+                    canViewTotalAssets: !r.canViewTotalAssets,
+                  ),
+                ),
+                (
+                  icon: LucideIcons.heartHandshake,
+                  label: '长辈大字',
+                  active: r.isElderFriendlyMode,
+                  onTap: () => _draft.value = r.copyWith(
+                    isElderFriendlyMode: !r.isElderFriendlyMode,
+                  ),
+                ),
+                (
+                  icon: LucideIcons.plusCircle,
+                  label: '新增记账',
+                  active: r.canCreateTransaction,
+                  onTap: () => _draft.value = r.copyWith(
+                    canCreateTransaction: !r.canCreateTransaction,
+                  ),
+                ),
+                (
+                  icon: LucideIcons.pencil,
+                  label: '改删本人',
+                  active: r.canEditOwnTransaction,
+                  onTap: () => _draft.value = r.copyWith(
+                    canEditOwnTransaction: !r.canEditOwnTransaction,
+                  ),
+                ),
+                (
+                  icon: LucideIcons.shieldCheck,
+                  label: '改删他人',
+                  active: r.canEditAllTransactions,
+                  onTap: () => _draft.value = r.copyWith(
+                    canEditAllTransactions: !r.canEditAllTransactions,
+                  ),
+                ),
+                (
+                  icon: LucideIcons.arrowLeftRight,
+                  label: '内部转账',
+                  active: r.canTransfer,
+                  onTap: () => _draft.value = r.copyWith(
+                    canTransfer: !r.canTransfer,
+                  ),
+                ),
+                (
+                  icon: LucideIcons.piggyBank,
+                  label: '账户预算',
+                  active: r.canManageAccountsAndBudget,
+                  onTap: () => _draft.value = r.copyWith(
+                    canManageAccountsAndBudget: !r.canManageAccountsAndBudget,
+                  ),
+                ),
+                (
+                  icon: LucideIcons.users,
+                  label: '成员权限',
+                  active: r.canManageMembers,
+                  onTap: () => _draft.value = r.copyWith(
+                    canManageMembers: !r.canManageMembers,
+                  ),
+                ),
+              ];
+
               return Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _PermissionSwitchTile(
-                    title: '查看全账本流水',
-                    subtitle: '关闭后仅可查看本人记录的账单',
-                    value: r.canViewAllTransactions,
-                    onChanged: (v) =>
-                        _draft.value = r.copyWith(canViewAllTransactions: v),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 3,
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
+                      childAspectRatio: 2.25,
+                    ),
+                    itemCount: tiles.length,
+                    itemBuilder: (context, index) {
+                      final item = tiles[index];
+                      return _PermissionMatrixCell(
+                        icon: item.icon,
+                        label: item.label,
+                        active: item.active,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          item.onTap();
+                        },
+                      );
+                    },
                   ),
-                  _PermissionSwitchTile(
-                    title: '查看全局总资产与预算',
-                    subtitle: '关闭后总资产、总收入与预算均脱敏为 ****',
-                    value: r.canViewTotalAssets,
-                    onChanged: (v) =>
-                        _draft.value = r.copyWith(canViewTotalAssets: v),
-                  ),
-                  _PermissionSwitchTile(
-                    title: '允许新增记账',
-                    subtitle: '控制首页「记一笔」能力',
-                    value: r.canCreateTransaction,
-                    onChanged: (v) =>
-                        _draft.value = r.copyWith(canCreateTransaction: v),
-                  ),
-                  _PermissionSwitchTile(
-                    title: '修改/删除本人账单',
-                    subtitle: '允许修正自己提交的记录',
-                    value: r.canEditOwnTransaction,
-                    onChanged: (v) =>
-                        _draft.value = r.copyWith(canEditOwnTransaction: v),
-                  ),
-                  _PermissionSwitchTile(
-                    title: '修改/删除他人账单',
-                    subtitle: '防篡改控制（建议仅管理员/财务主管开启）',
-                    value: r.canEditAllTransactions,
-                    onChanged: (v) =>
-                        _draft.value = r.copyWith(canEditAllTransactions: v),
-                  ),
-                  _PermissionSwitchTile(
-                    title: '允许账户间内部转账',
-                    subtitle: '控制「记一笔 → 转账」功能',
-                    value: r.canTransfer,
-                    onChanged: (v) => _draft.value = r.copyWith(canTransfer: v),
-                  ),
-                  _PermissionSwitchTile(
-                    title: '管理账户与月度预算',
-                    subtitle: '允许新增/编辑资金账户与修改月预算',
-                    value: r.canManageAccountsAndBudget,
-                    onChanged: (v) => _draft.value =
-                        r.copyWith(canManageAccountsAndBudget: v),
-                  ),
-                  _PermissionSwitchTile(
-                    title: '管理成员与角色权限',
-                    subtitle: '允许邀请成员、分配角色与账户授权',
-                    value: r.canManageMembers,
-                    onChanged: (v) =>
-                        _draft.value = r.copyWith(canManageMembers: v),
-                  ),
-                  _PermissionSwitchTile(
-                    title: '长辈关怀防误触模式',
-                    subtitle: '隐藏编辑删除入口并放大金额与流水字号',
-                    value: r.isElderFriendlyMode,
-                    onChanged: (v) =>
-                        _draft.value = r.copyWith(isElderFriendlyMode: v),
+                  const SizedBox(height: 10),
+                  Text(
+                    r.activeCapabilityLabels.join(' · '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ],
               );
@@ -661,30 +823,107 @@ class _RoleEditorFormState extends State<_RoleEditorForm> {
   }
 }
 
-class _PermissionSwitchTile extends StatelessWidget {
-  const _PermissionSwitchTile({
-    required this.title,
-    required this.subtitle,
-    required this.value,
-    required this.onChanged,
+class _PresetPill extends StatelessWidget {
+  const _PresetPill({
+    required this.label,
+    required this.onTap,
   });
 
-  final String title;
-  final String subtitle;
-  final bool value;
-  final ValueChanged<bool> onChanged;
+  final String label;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return SwitchListTile.adaptive(
-      contentPadding: EdgeInsets.zero,
-      title: Text(
-        title,
-        style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500),
+    final colorScheme = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: colorScheme.outlineVariant.withValues(alpha: 0.45),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: colorScheme.onSurface,
+            ),
+          ),
+        ),
       ),
-      subtitle: Text(subtitle, style: const TextStyle(fontSize: 12)),
-      value: value,
-      onChanged: onChanged,
+    );
+  }
+}
+
+class _PermissionMatrixCell extends StatelessWidget {
+  const _PermissionMatrixCell({
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final fg =
+        active ? colorScheme.onPrimaryContainer : colorScheme.onSurfaceVariant;
+    return Material(
+      color: active
+          ? colorScheme.primaryContainer.withValues(alpha: 0.72)
+          : colorScheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: active
+                  ? colorScheme.primary.withValues(alpha: 0.75)
+                  : colorScheme.outlineVariant.withValues(alpha: 0.35),
+              width: active ? 1.3 : 1,
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 15, color: fg),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: active ? FontWeight.w500 : FontWeight.w400,
+                      color: active
+                          ? colorScheme.onPrimaryContainer
+                          : colorScheme.onSurface,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -798,39 +1037,49 @@ class _MemberEditorFormState extends State<_MemberEditorForm> {
             },
           ),
           const SizedBox(height: 16),
-          Text(
-            '账户级访问授权（勾选可见/可操作账户）',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: colorScheme.onSurfaceVariant,
-            ),
+          Row(
+            children: [
+              Text(
+                '授权可见账户',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const Spacer(),
+              TextButton(
+                onPressed: () {
+                  final all = accounts.map((a) => a.id).toList();
+                  _allowedAccountIds.value =
+                      _allowedAccountIds.value.length == all.length
+                          ? <String>[]
+                          : all;
+                },
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text('全选 / 清空', style: TextStyle(fontSize: 12)),
+              ),
+            ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           ValueListenableBuilder<List<String>>(
             valueListenable: _allowedAccountIds,
             builder: (context, allowedIds, _) {
-              return Column(
-                mainAxisSize: MainAxisSize.min,
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: accounts.map((acc) {
                   final checked = allowedIds.contains(acc.id);
-                  return CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: checked,
-                    title: Text(
-                      acc.name,
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    subtitle: Text(
-                      acc.subtitle,
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    onChanged: (v) {
+                  return FilterChip(
+                    avatar: Icon(acc.icon, size: 15),
+                    label: Text(acc.name),
+                    selected: checked,
+                    onSelected: (v) {
+                      HapticFeedback.selectionClick();
                       final next = List<String>.from(allowedIds);
-                      if (v == true) {
+                      if (v) {
                         if (!next.contains(acc.id)) next.add(acc.id);
                       } else {
                         next.remove(acc.id);
