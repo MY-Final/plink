@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
@@ -6,25 +5,38 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/account_model.dart';
 import '../models/category_model.dart';
+import '../models/ledger_space_model.dart';
 import '../models/time_dimension.dart';
 import '../models/transaction_model.dart';
 import '../models/transaction_type.dart';
 import '../theme/app_theme.dart';
+import '../utils/formatters.dart';
 
-/// Daily grouped transactions with net daily cashflow (transfers excluded from net P&L).
+/// Top-level Isolate entry point for decoding large backup JSON strings.
+Map<String, dynamic> _decodeBackupPayload(String raw) {
+  return jsonDecode(raw) as Map<String, dynamic>;
+}
+
+/// Grouping model for daily transaction cards on the Bills tab.
 class TransactionGroup {
   const TransactionGroup({
     required this.date,
+    required this.label,
     required this.transactions,
-    required this.netAmount,
+    required this.totalExpense,
+    required this.totalIncome,
   });
 
   final DateTime date;
+  final String label;
   final List<TransactionModel> transactions;
-  final double netAmount;
+  final double totalExpense;
+  final double totalIncome;
+
+  double get netAmount => totalIncome - totalExpense;
 }
 
-/// Aggregated spending or income data for a single category in the active period.
+/// Category breakdown item for the Statistics Donut chart and progress bars.
 class CategoryStatItem {
   const CategoryStatItem({
     required this.category,
@@ -39,938 +51,169 @@ class CategoryStatItem {
   final int count;
 }
 
-Map<String, dynamic> _decodeBackupPayload(String raw) {
-  return jsonDecode(raw) as Map<String, dynamic>;
+/// Member contribution breakdown item for shared-space Statistics.
+class MemberStatItem {
+  const MemberStatItem({
+    required this.creatorId,
+    required this.creatorName,
+    required this.roleName,
+    required this.avatarColor,
+    required this.amount,
+    required this.ratio,
+    required this.count,
+  });
+
+  final String creatorId;
+  final String creatorName;
+  final String roleName;
+  final Color avatarColor;
+  final double amount;
+  final double ratio;
+  final int count;
 }
 
-/// Central reactive store with local JSON persistence, full transaction CRUD,
-/// custom billing cycles, time dimensions, global fuzzy search, wallpaper, profile, and app lock.
+/// Central reactive state controller supporting multi-space isolation, dynamic role templates,
+/// 9-flag atomic permission matrix, account-level isolation, and high-frequency ValueNotifiers.
 class LedgerController extends ChangeNotifier {
   LedgerController({
     DateTime? referenceDate,
     this.enablePersistence = true,
-  }) : _now = referenceDate ?? DateTime.now() {
-    _anchorDate = DateTime(_now.year, _now.month, _now.day);
-    _initDefaults();
+  }) : _referenceDate = referenceDate ?? DateTime.now() {
+    _selectedMonth = DateTime(_referenceDate.year, _referenceDate.month, 1);
+    _initDemoData();
   }
 
-  static const String _storageKey = 'plink_ledger_v2_state';
+  static const String _storageKey = 'plink_enterprise_state_v1';
   static const String transferCategoryId = 'cat_transfer';
 
-  static const CategoryModel transferCategory = CategoryModel(
-    id: transferCategoryId,
-    name: '账户转账',
-    type: TransactionType.transfer,
-    iconKey: 'arrowLeftRight',
-    containerColorValue: 0xFFE0E5F9,
-    iconColorValue: 0xFF3949AB,
-  );
-
-  static const Map<String, List<String>> _defaultNoteSuggestions =
-      <String, List<String>>{
-    'cat_food': <String>['午餐', '晚餐', '冰美式', '外卖', '奶茶'],
-    'cat_transport': <String>['地铁通勤', '打车', '公交', '加油', '停车费'],
-    'cat_shopping': <String>['日用品', '超市采购', '网购', '服饰'],
-    'cat_entertainment': <String>['电影', '游戏充值', '聚会', '会员续费'],
-    'cat_home': <String>['房租', '水电燃气', '宽带', '物业费'],
-    'cat_health': <String>['买药', '体检', '挂号', '健身'],
-    'cat_salary': <String>['月度薪资', '绩效奖金', '年终奖'],
-    'cat_invest': <String>['基金收益', '理财分红', '利息收入'],
-    'cat_parttime': <String>['副业收入', '设计外包', '稿费'],
-    'cat_gift': <String>['红包', '礼金', '报销入账'],
-  };
-
-  final DateTime _now;
   final bool enablePersistence;
+  final DateTime _referenceDate;
 
-  final ValueNotifier<bool> isLoadingNotifier = ValueNotifier<bool>(false);
+  DateTime get now => _referenceDate;
+
+  // High-frequency isolated notifiers
   final ValueNotifier<Color> seedColorNotifier =
-      ValueNotifier<Color>(AppSeedTheme.seaSaltIndigo.seedColor);
+      ValueNotifier<Color>(AppSeedTheme.sageGreen.seedColor);
   final ValueNotifier<ThemeMode> themeModeNotifier =
-      ValueNotifier<ThemeMode>(ThemeMode.light);
-  final ValueNotifier<bool> privacyModeNotifier = ValueNotifier<bool>(false);
+      ValueNotifier<ThemeMode>(ThemeMode.system);
   final ValueNotifier<String?> wallpaperPathNotifier =
       ValueNotifier<String?>(null);
   final ValueNotifier<double> wallpaperOpacityNotifier =
-      ValueNotifier<double>(0.22);
+      ValueNotifier<double>(0.16);
+  final ValueNotifier<bool> isLoadingNotifier = ValueNotifier<bool>(false);
 
-  late DateTime _anchorDate;
+  int _lastLoadDurationMs = 0;
+  int get lastLoadDurationMs => _lastLoadDurationMs;
+  bool get isLoading => isLoadingNotifier.value;
+
+  // Core multi-space collections
+  List<LedgerSpace> _spaces = <LedgerSpace>[];
+  List<MemberRoleConfig> _roles = <MemberRoleConfig>[];
+  List<LedgerMember> _members = <LedgerMember>[];
+  List<CategoryModel> _categories = <CategoryModel>[];
+  List<AccountModel> _accounts = <AccountModel>[];
+  List<TransactionModel> _transactions = <TransactionModel>[];
+
+  late String _activeSpaceId;
+  late String _activeMemberId;
+
+  // View & Filter state
+  late DateTime _selectedMonth;
   TimeDimension _timeDimension = TimeDimension.month;
   int _billingStartDay = 1;
   String? _selectedCategoryId;
-  double _monthlyBudget = 3000.0;
+  bool _privacyMode = false;
 
-  // Profile
-  String _nickname = '极简记账玩家';
+  // Profile & Lock state
   UserGender _gender = UserGender.secret;
   String? _avatarPath;
 
-  // Security Lock (disabled by default)
+  // Security Lock
   AppLockType _lockType = AppLockType.none;
-  String? _lockSecret;
+  String _lockSecret = '';
   bool _isLocked = false;
 
-  late List<CategoryModel> _categories;
-  late List<AccountModel> _accounts;
-  late List<TransactionModel> _transactions;
-
-  // Memoization cache keyed by _dataVersion + period/filter signature
+  // Memoized per-period caches invalidated by _dataVersion
   int _dataVersion = 0;
-  String? _cachedPeriodKey;
-  List<TransactionModel>? _cachedPeriodTransactions;
-  String? _cachedGroupKey;
-  List<TransactionGroup>? _cachedGroupedTransactions;
-  String? _cachedBreakdownKey;
-  final Map<TransactionType, List<CategoryStatItem>> _cachedBreakdowns =
-      <TransactionType, List<CategoryStatItem>>{};
-  int _lastLoadDurationMs = 0;
+  int _cachedPeriodVersion = -1;
+  List<TransactionModel> _cachedPeriodTransactions = const <TransactionModel>[];
+  int _cachedGroupedVersion = -1;
+  List<TransactionGroup> _cachedGroupedTransactions = const <TransactionGroup>[];
+  final Map<TransactionType, ({int version, List<CategoryStatItem> items})>
+      _cachedBreakdown =
+      <TransactionType, ({int version, List<CategoryStatItem> items})>{};
+  final Map<TransactionType, ({int version, List<MemberStatItem> items})>
+      _cachedMemberBreakdown =
+      <TransactionType, ({int version, List<MemberStatItem> items})>{};
 
-  bool get isLoading => isLoadingNotifier.value;
-  int get lastLoadDurationMs => _lastLoadDurationMs;
-  DateTime get now => _now;
+  void _invalidateMemoCache() {
+    _dataVersion++;
+  }
+
+  // ---- Basic Getters ----
   Color get seedColor => seedColorNotifier.value;
-  String get seedColorLabel => AppTheme.seedThemeName(seedColorNotifier.value);
   ThemeMode get themeMode => themeModeNotifier.value;
-  bool get privacyMode => privacyModeNotifier.value;
   String? get wallpaperPath => wallpaperPathNotifier.value;
   double get wallpaperOpacity => wallpaperOpacityNotifier.value;
 
-  DateTime get selectedMonth => DateTime(_anchorDate.year, _anchorDate.month);
-  DateTime get anchorDate => _anchorDate;
+  DateTime get selectedMonth => _selectedMonth;
   TimeDimension get timeDimension => _timeDimension;
   int get billingStartDay => _billingStartDay;
   String? get selectedCategoryId => _selectedCategoryId;
-  double get monthlyBudget => _monthlyBudget;
-
-  String get nickname => _nickname;
-  UserGender get gender => _gender;
-  String? get avatarPath => _avatarPath;
-
+  bool get privacyMode => _privacyMode;
   AppLockType get lockType => _lockType;
   bool get isLockEnabled => _lockType != AppLockType.none;
   bool get isLocked => _isLocked;
 
-  List<CategoryModel> get categories => List.unmodifiable(_categories);
-  List<CategoryModel> get expenseCategories => _categories
-      .where((c) => c.type == TransactionType.expense)
+  // ---- Space, Member, & Role Getters ----
+  List<LedgerSpace> get spaces => List.unmodifiable(_spaces);
+
+  LedgerSpace get activeSpace => _spaces.firstWhere(
+        (s) => s.id == _activeSpaceId,
+        orElse: () => _spaces.first,
+      );
+
+  List<MemberRoleConfig> get activeSpaceRoles => _roles
+      .where((r) => r.ledgerId == activeSpace.id)
       .toList(growable: false);
-  List<CategoryModel> get incomeCategories => _categories
-      .where((c) => c.type == TransactionType.income)
+
+  List<LedgerMember> get activeSpaceMembers => _members
+      .where((m) => m.ledgerId == activeSpace.id)
       .toList(growable: false);
 
-  List<AccountModel> get accounts => List.unmodifiable(_accounts);
-
-  double get totalNetAssets =>
-      _accounts.fold(0.0, (sum, account) => sum + account.balance);
-
-  double get positiveAssets => _accounts
-      .where((a) => a.balance >= 0)
-      .fold(0.0, (sum, a) => sum + a.balance);
-
-  double get liabilities => _accounts
-      .where((a) => a.balance < 0)
-      .fold(0.0, (sum, a) => sum + a.balance.abs());
-
-  /// Global cumulative metrics for the Profile dashboard.
-  int get totalTransactionCount => _transactions.length;
-
-  int get totalRecordedDays {
-    final days = <String>{};
-    for (final tx in _transactions) {
-      days.add('${tx.dateTime.year}-${tx.dateTime.month}-${tx.dateTime.day}');
-    }
-    return days.length;
-  }
-
-  int get totalCategoryCount => _categories.length;
-
-  void _invalidateMemoCache() {
-    _dataVersion++;
-    _cachedPeriodKey = null;
-    _cachedPeriodTransactions = null;
-    _cachedGroupKey = null;
-    _cachedGroupedTransactions = null;
-    _cachedBreakdownKey = null;
-    _cachedBreakdowns.clear();
-  }
-
-  @override
-  void dispose() {
-    isLoadingNotifier.dispose();
-    seedColorNotifier.dispose();
-    themeModeNotifier.dispose();
-    privacyModeNotifier.dispose();
-    wallpaperPathNotifier.dispose();
-    wallpaperOpacityNotifier.dispose();
-    super.dispose();
-  }
-
-  Future<void> loadFromDisk() async {
-    if (!enablePersistence) return;
-    isLoadingNotifier.value = true;
-    final stopwatch = Stopwatch()..start();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_storageKey);
-      if (raw != null && raw.isNotEmpty) {
-        final decoded = raw.length > 32768
-            ? await compute(_decodeBackupPayload, raw)
-            : _decodeBackupPayload(raw);
-        _applyBackupMap(decoded);
-        if (_lockType != AppLockType.none) {
-          _isLocked = true;
-        }
-        _invalidateMemoCache();
-      }
-    } catch (_) {
-      // Keep defaults if persisted JSON is unavailable or corrupted.
-    } finally {
-      stopwatch.stop();
-      _lastLoadDurationMs = stopwatch.elapsedMilliseconds;
-      isLoadingNotifier.value = false;
-      notifyListeners();
-    }
-  }
-
-  Future<void> _saveToDisk() async {
-    if (!enablePersistence) return;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_storageKey, exportBackupJson());
-    } catch (_) {
-      // Non-fatal persistence error.
-    }
-  }
-
-  void _scheduleSave() {
-    if (!enablePersistence) return;
-    unawaited(_saveToDisk());
-  }
-
-  String exportBackupJson() {
-    final payload = <String, dynamic>{
-      'version': 3,
-      'exportedAt': DateTime.now().toIso8601String(),
-      'seedColorValue': seedColor.toARGB32(),
-      'themeMode': themeMode.name,
-      'privacyMode': privacyMode,
-      'wallpaperPath': wallpaperPath,
-      'wallpaperOpacity': wallpaperOpacity,
-      'timeDimension': _timeDimension.name,
-      'billingStartDay': _billingStartDay,
-      'monthlyBudget': _monthlyBudget,
-      'nickname': _nickname,
-      'gender': _gender.name,
-      'avatarPath': _avatarPath,
-      'lockType': _lockType.name,
-      'lockSecret': _lockSecret,
-      'categories': _categories.map((c) => c.toJson()).toList(),
-      'accounts': _accounts.map((a) => a.toJson()).toList(),
-      'transactions': _transactions.map((t) => t.toJson()).toList(),
-    };
-    return const JsonEncoder.withIndent('  ').convert(payload);
-  }
-
-  bool importBackupJson(String jsonStr) {
-    try {
-      final decoded = jsonDecode(jsonStr);
-      if (decoded is! Map<String, dynamic>) return false;
-      final ok = _applyBackupMap(decoded);
-      if (!ok) return false;
-      _invalidateMemoCache();
-      notifyListeners();
-      _scheduleSave();
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  bool _applyBackupMap(Map<String, dynamic> map) {
-    final rawCategories = map['categories'];
-    final rawAccounts = map['accounts'];
-    final rawTransactions = map['transactions'];
-    if (rawCategories is! List ||
-        rawAccounts is! List ||
-        rawTransactions is! List) {
-      return false;
-    }
-
-    final parsedCategories = rawCategories
-        .map((e) => CategoryModel.fromJson(e as Map<String, dynamic>))
-        .toList();
-    final parsedAccounts = rawAccounts
-        .map((e) => AccountModel.fromJson(e as Map<String, dynamic>))
-        .toList();
-    final parsedTransactions = rawTransactions
-        .map((e) => TransactionModel.fromJson(e as Map<String, dynamic>))
-        .toList();
-
-    if (parsedCategories.isEmpty || parsedAccounts.isEmpty) {
-      return false;
-    }
-
-    _categories = parsedCategories;
-    _accounts = parsedAccounts;
-    _transactions = parsedTransactions;
-
-    final budget = map['monthlyBudget'];
-    if (budget is num && budget > 0) {
-      _monthlyBudget = budget.toDouble();
-    }
-
-    final seedColorValue = map['seedColorValue'];
-    if (seedColorValue is int) {
-      seedColorNotifier.value = Color(seedColorValue);
-    }
-
-    final modeName = map['themeMode'];
-    if (modeName is String) {
-      for (final mode in ThemeMode.values) {
-        if (mode.name == modeName) {
-          themeModeNotifier.value = mode;
-          break;
-        }
-      }
-    }
-
-    final privacy = map['privacyMode'];
-    if (privacy is bool) {
-      privacyModeNotifier.value = privacy;
-    }
-
-    final wp = map['wallpaperPath'];
-    wallpaperPathNotifier.value = wp is String && wp.isNotEmpty ? wp : null;
-
-    final wpOpacity = map['wallpaperOpacity'];
-    if (wpOpacity is num) {
-      wallpaperOpacityNotifier.value = wpOpacity.toDouble().clamp(0.05, 0.65);
-    }
-
-    final dimName = map['timeDimension'];
-    if (dimName is String) {
-      for (final dim in TimeDimension.values) {
-        if (dim.name == dimName) {
-          _timeDimension = dim;
-          break;
-        }
-      }
-    }
-
-    final startDay = map['billingStartDay'];
-    if (startDay is int && startDay >= 1 && startDay <= 28) {
-      _billingStartDay = startDay;
-    }
-
-    final nick = map['nickname'];
-    if (nick is String && nick.trim().isNotEmpty) {
-      _nickname = nick.trim();
-    }
-
-    final genderName = map['gender'];
-    if (genderName is String) {
-      for (final g in UserGender.values) {
-        if (g.name == genderName) {
-          _gender = g;
-          break;
-        }
-      }
-    }
-
-    final avatar = map['avatarPath'];
-    _avatarPath = avatar is String && avatar.isNotEmpty ? avatar : null;
-
-    final lockName = map['lockType'];
-    if (lockName is String) {
-      for (final l in AppLockType.values) {
-        if (l.name == lockName) {
-          _lockType = l;
-          break;
-        }
-      }
-    }
-    final secret = map['lockSecret'];
-    _lockSecret = secret is String ? secret : null;
-
-    return true;
-  }
-
-  void _initDefaults() {
-    _categories = <CategoryModel>[
-      const CategoryModel(
-        id: 'cat_food',
-        name: '餐饮',
-        type: TransactionType.expense,
-        iconKey: 'utensils',
-        containerColorValue: 0xFFFFF0C7,
-        iconColorValue: 0xFFB06000,
-      ),
-      const CategoryModel(
-        id: 'cat_transport',
-        name: '交通',
-        type: TransactionType.expense,
-        iconKey: 'bus',
-        containerColorValue: 0xFFDDF0FF,
-        iconColorValue: 0xFF00639B,
-      ),
-      const CategoryModel(
-        id: 'cat_shopping',
-        name: '购物',
-        type: TransactionType.expense,
-        iconKey: 'shoppingBag',
-        containerColorValue: 0xFFEDE2FF,
-        iconColorValue: 0xFF6833C6,
-      ),
-      const CategoryModel(
-        id: 'cat_entertainment',
-        name: '娱乐',
-        type: TransactionType.expense,
-        iconKey: 'clapperboard',
-        containerColorValue: 0xFFFFE2E8,
-        iconColorValue: 0xFFC2185B,
-      ),
-      const CategoryModel(
-        id: 'cat_home',
-        name: '居家',
-        type: TransactionType.expense,
-        iconKey: 'home',
-        containerColorValue: 0xFFD3F5E3,
-        iconColorValue: 0xFF146C2E,
-      ),
-      const CategoryModel(
-        id: 'cat_health',
-        name: '医疗',
-        type: TransactionType.expense,
-        iconKey: 'heartPulse',
-        containerColorValue: 0xFFFFE6D6,
-        iconColorValue: 0xFFC04A00,
-      ),
-      const CategoryModel(
-        id: 'cat_salary',
-        name: '工资',
-        type: TransactionType.income,
-        iconKey: 'briefcase',
-        containerColorValue: 0xFFD3F5E3,
-        iconColorValue: 0xFF146C2E,
-      ),
-      const CategoryModel(
-        id: 'cat_invest',
-        name: '理财',
-        type: TransactionType.income,
-        iconKey: 'trendingUp',
-        containerColorValue: 0xFFDDF0FF,
-        iconColorValue: 0xFF00639B,
-      ),
-      const CategoryModel(
-        id: 'cat_parttime',
-        name: '兼职',
-        type: TransactionType.income,
-        iconKey: 'coins',
-        containerColorValue: 0xFFFFF0C7,
-        iconColorValue: 0xFFB06000,
-      ),
-      const CategoryModel(
-        id: 'cat_gift',
-        name: '礼金',
-        type: TransactionType.income,
-        iconKey: 'gift',
-        containerColorValue: 0xFFFFE2E8,
-        iconColorValue: 0xFFC2185B,
-      ),
-    ];
-
-    _accounts = <AccountModel>[
-      const AccountModel(
-        id: 'acc_wechat',
-        name: '微信零钱',
-        subtitle: '默认日常消费账户',
-        balance: 3420.50,
-        iconKey: 'wallet',
-        containerColorValue: 0xFFD3F5E3,
-        iconColorValue: 0xFF146C2E,
-      ),
-      const AccountModel(
-        id: 'acc_alipay',
-        name: '支付宝',
-        subtitle: '余额与日常支付',
-        balance: 1860.00,
-        iconKey: 'smartphone',
-        containerColorValue: 0xFFD5F3F5,
-        iconColorValue: 0xFF006A70,
-      ),
-      const AccountModel(
-        id: 'acc_cmb',
-        name: '招商银行储蓄卡',
-        subtitle: '尾号 8842 · 工资卡',
-        balance: 45500.00,
-        iconKey: 'landmark',
-        containerColorValue: 0xFFDDF0FF,
-        iconColorValue: 0xFF00639B,
-      ),
-    ];
-
-    final today = DateTime(_now.year, _now.month, _now.day);
-    final secondaryDay =
-        today.day > 1 ? today.subtract(const Duration(days: 1)) : today;
-
-    _transactions = <TransactionModel>[
-      TransactionModel(
-        id: 'tx_1',
-        title: '午餐 · 轻食与冰美式',
-        amount: 60.00,
-        type: TransactionType.expense,
-        categoryId: 'cat_food',
-        accountId: 'acc_wechat',
-        dateTime: DateTime(today.year, today.month, today.day, 12, 30),
-      ),
-      TransactionModel(
-        id: 'tx_2',
-        title: '地铁通勤',
-        amount: 6.00,
-        type: TransactionType.expense,
-        categoryId: 'cat_transport',
-        accountId: 'acc_alipay',
-        dateTime: DateTime(today.year, today.month, today.day, 8, 42),
-      ),
-      TransactionModel(
-        id: 'tx_3',
-        title: '居家好物采购',
-        amount: 86.00,
-        type: TransactionType.expense,
-        categoryId: 'cat_shopping',
-        accountId: 'acc_wechat',
-        dateTime: DateTime(
-          secondaryDay.year,
-          secondaryDay.month,
-          secondaryDay.day,
-          20,
-          15,
-        ),
-      ),
-      TransactionModel(
-        id: 'tx_4',
-        title: '影院观影',
-        amount: 45.00,
-        type: TransactionType.expense,
-        categoryId: 'cat_entertainment',
-        accountId: 'acc_alipay',
-        dateTime: DateTime(
-          secondaryDay.year,
-          secondaryDay.month,
-          secondaryDay.day,
-          19,
-          10,
-        ),
-      ),
-      TransactionModel(
-        id: 'tx_5',
-        title: '${_now.month}月薪资入账',
-        amount: 9800.00,
-        type: TransactionType.income,
-        categoryId: 'cat_salary',
-        accountId: 'acc_cmb',
-        dateTime: DateTime(
-          secondaryDay.year,
-          secondaryDay.month,
-          secondaryDay.day,
-          10,
-          0,
-        ),
-      ),
-    ];
-  }
-
-  CategoryModel categoryById(String id) {
-    if (id == transferCategoryId) return transferCategory;
-    return _categories.firstWhere(
-      (c) => c.id == id,
-      orElse: () => _categories.first,
+  LedgerMember get activeMember {
+    final spaceMembers = activeSpaceMembers;
+    return spaceMembers.firstWhere(
+      (m) => m.id == _activeMemberId,
+      orElse: () => spaceMembers.first,
     );
   }
 
-  AccountModel accountById(String id) {
-    return _accounts.firstWhere(
-      (a) => a.id == id,
-      orElse: () => _accounts.first,
+  MemberRoleConfig get activeRole => roleById(activeMember.roleConfigId);
+
+  MemberRoleConfig roleById(String roleId) {
+    return _roles.firstWhere(
+      (r) => r.id == roleId,
+      orElse: () => activeSpaceRoles.first,
     );
   }
 
-  List<String> quickNoteSuggestions(String categoryId) {
-    final recent = <String>[];
-    for (final tx in _transactions) {
-      if (tx.categoryId == categoryId &&
-          tx.title.isNotEmpty &&
-          !recent.contains(tx.title)) {
-        recent.add(tx.title);
-        if (recent.length >= 3) break;
-      }
+  double get monthlyBudget => activeSpace.monthlyBudget;
+  String get nickname => activeMember.nickname;
+  UserGender get gender => _gender;
+  String? get avatarPath => _avatarPath;
+
+  String get seedColorLabel {
+    final argb = seedColorNotifier.value.toARGB32();
+    for (final preset in AppSeedTheme.values) {
+      if (preset.seedColor.toARGB32() == argb) return preset.name;
     }
-    final defaults = _defaultNoteSuggestions[categoryId] ?? const <String>[];
-    for (final item in defaults) {
-      if (!recent.contains(item)) {
-        recent.add(item);
-      }
-      if (recent.length >= 6) break;
-    }
-    return recent;
+    return '自定义色相';
   }
 
-  /// Active period [start, end] determined by [_timeDimension] and [_billingStartDay].
-  DateTimeRange get activePeriodRange {
-    final y = _anchorDate.year;
-    final m = _anchorDate.month;
-    final d = _anchorDate.day;
-
-    switch (_timeDimension) {
-      case TimeDimension.day:
-        final start = DateTime(y, m, d);
-        final end = DateTime(y, m, d + 1).subtract(const Duration(microseconds: 1));
-        return DateTimeRange(start: start, end: end);
-      case TimeDimension.week:
-        final monday = DateTime(y, m, d - (_anchorDate.weekday - 1));
-        final end = monday
-            .add(const Duration(days: 7))
-            .subtract(const Duration(microseconds: 1));
-        return DateTimeRange(start: monday, end: end);
-      case TimeDimension.month:
-        final start = DateTime(y, m, _billingStartDay);
-        final nextStart = DateTime(y, m + 1, _billingStartDay);
-        return DateTimeRange(
-          start: start,
-          end: nextStart.subtract(const Duration(microseconds: 1)),
-        );
-      case TimeDimension.quarter:
-        final qStartMonth = ((m - 1) ~/ 3) * 3 + 1;
-        final start = DateTime(y, qStartMonth, 1);
-        final nextStart = DateTime(y, qStartMonth + 3, 1);
-        return DateTimeRange(
-          start: start,
-          end: nextStart.subtract(const Duration(microseconds: 1)),
-        );
-      case TimeDimension.year:
-        final start = DateTime(y, 1, 1);
-        final nextStart = DateTime(y + 1, 1, 1);
-        return DateTimeRange(
-          start: start,
-          end: nextStart.subtract(const Duration(microseconds: 1)),
-        );
-    }
-  }
-
-  String get activePeriodLabel {
-    final range = activePeriodRange;
-    switch (_timeDimension) {
-      case TimeDimension.day:
-        final today = DateTime(_now.year, _now.month, _now.day);
-        final diff = today.difference(DateTime(range.start.year, range.start.month, range.start.day)).inDays;
-        if (diff == 0) return '今天';
-        if (diff == 1) return '昨天';
-        return '${range.start.month}月${range.start.day}日';
-      case TimeDimension.week:
-        return '${range.start.month}/${range.start.day}-${range.end.month}/${range.end.day}';
-      case TimeDimension.month:
-        if (_billingStartDay == 1) {
-          return '${_anchorDate.year}年 ${_anchorDate.month}月';
-        }
-        return '${range.start.month}/${range.start.day}-${range.end.month}/${range.end.day}';
-      case TimeDimension.quarter:
-        final q = ((_anchorDate.month - 1) ~/ 3) + 1;
-        return '${_anchorDate.year}年 Q$q';
-      case TimeDimension.year:
-        return '${_anchorDate.year}年';
-    }
-  }
-
-  List<TransactionModel> get monthTransactions {
-    final range = activePeriodRange;
-    final key =
-        '$_dataVersion:${range.start.microsecondsSinceEpoch}:${range.end.microsecondsSinceEpoch}';
-    if (_cachedPeriodKey == key && _cachedPeriodTransactions != null) {
-      return _cachedPeriodTransactions!;
-    }
-    final list = _transactions
-        .where((tx) =>
-            !tx.dateTime.isBefore(range.start) &&
-            !tx.dateTime.isAfter(range.end))
-        .toList();
-    list.sort((a, b) => b.dateTime.compareTo(a.dateTime));
-    _cachedPeriodKey = key;
-    _cachedPeriodTransactions = List.unmodifiable(list);
-    return _cachedPeriodTransactions!;
-  }
-
-  bool get isCurrentPeriod {
-    final range = activePeriodRange;
-    final today = DateTime(_now.year, _now.month, _now.day, 12, 0);
-    return !today.isBefore(range.start) && !today.isAfter(range.end);
-  }
-
-  void resetToCurrentPeriod() {
-    _anchorDate = DateTime(_now.year, _now.month, _now.day);
-    notifyListeners();
-  }
-
-  List<TransactionModel> get filteredTransactions {
-    return monthTransactions.where((tx) {
-      if (_selectedCategoryId != null && tx.categoryId != _selectedCategoryId) {
-        return false;
-      }
-      return true;
-    }).toList(growable: false);
-  }
-
-  /// True global fuzzy search across ALL historical transactions (all dates & months).
-  List<TransactionModel> searchAllTransactions(String query) {
-    final trimmed = query.trim().toLowerCase();
-    final all = List<TransactionModel>.from(_transactions)
-      ..sort((a, b) => b.dateTime.compareTo(a.dateTime));
-    if (trimmed.isEmpty) return all;
-
-    final tokens =
-        trimmed.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
-    return all.where((tx) {
-      final category = categoryById(tx.categoryId);
-      final account = accountById(tx.accountId);
-      final toAccount =
-          tx.toAccountId != null ? accountById(tx.toAccountId!) : null;
-      final haystack = [
-        tx.title,
-        category.name,
-        account.name,
-        ?toAccount?.name,
-        tx.amount.toStringAsFixed(2),
-        '${tx.dateTime.year}-${tx.dateTime.month}-${tx.dateTime.day}',
-      ].join(' ').toLowerCase();
-
-      return tokens.every((token) => _fuzzyContains(haystack, token));
-    }).toList(growable: false);
-  }
-
-  static bool _fuzzyContains(String text, String pattern) {
-    if (text.contains(pattern)) return true;
-    int pIndex = 0;
-    for (int i = 0; i < text.length && pIndex < pattern.length; i++) {
-      if (text.codeUnitAt(i) == pattern.codeUnitAt(pIndex)) {
-        pIndex++;
-      }
-    }
-    return pIndex == pattern.length;
-  }
-
-  List<TransactionGroup> get groupedTransactions {
-    final range = activePeriodRange;
-    final key =
-        '$_dataVersion:${range.start.microsecondsSinceEpoch}:$_selectedCategoryId';
-    if (_cachedGroupKey == key && _cachedGroupedTransactions != null) {
-      return _cachedGroupedTransactions!;
-    }
-    final Map<DateTime, List<TransactionModel>> map = {};
-    for (final tx in filteredTransactions) {
-      final dayKey =
-          DateTime(tx.dateTime.year, tx.dateTime.month, tx.dateTime.day);
-      map.putIfAbsent(dayKey, () => <TransactionModel>[]).add(tx);
-    }
-
-    final sortedKeys = map.keys.toList()..sort((a, b) => b.compareTo(a));
-    final result = sortedKeys.map((day) {
-      final items = map[day]!;
-      double net = 0.0;
-      for (final item in items) {
-        if (item.type == TransactionType.income) {
-          net += item.amount;
-        } else if (item.type == TransactionType.expense) {
-          net -= item.amount;
-        }
-      }
-      return TransactionGroup(
-        date: day,
-        transactions: items,
-        netAmount: net,
-      );
-    }).toList(growable: false);
-    _cachedGroupKey = key;
-    _cachedGroupedTransactions = result;
-    return result;
-  }
-
-  double get monthExpense {
-    return monthTransactions
-        .where((tx) => tx.type == TransactionType.expense)
-        .fold(0.0, (sum, tx) => sum + tx.amount);
-  }
-
-  double get monthIncome {
-    return monthTransactions
-        .where((tx) => tx.type == TransactionType.income)
-        .fold(0.0, (sum, tx) => sum + tx.amount);
-  }
-
-  double get monthBalance => monthIncome - monthExpense;
-
-  int get monthTransactionCount => monthTransactions.length;
-
-  double get budgetUsageRatio =>
-      _monthlyBudget <= 0 ? 0.0 : monthExpense / _monthlyBudget;
-
-  List<CategoryStatItem> categoryBreakdown(TransactionType type) {
-    final range = activePeriodRange;
-    final key =
-        '$_dataVersion:${range.start.microsecondsSinceEpoch}:${range.end.microsecondsSinceEpoch}';
-    if (_cachedBreakdownKey != key) {
-      _cachedBreakdownKey = key;
-      _cachedBreakdowns.clear();
-    }
-    final cached = _cachedBreakdowns[type];
-    if (cached != null) return cached;
-
-    final matching =
-        monthTransactions.where((tx) => tx.type == type).toList();
-    final total = matching.fold(0.0, (sum, tx) => sum + tx.amount);
-    if (total <= 0) {
-      _cachedBreakdowns[type] = const [];
-      return const [];
-    }
-
-    final Map<String, double> totalsByCategory = {};
-    final Map<String, int> countsByCategory = {};
-    for (final tx in matching) {
-      totalsByCategory.update(
-        tx.categoryId,
-        (value) => value + tx.amount,
-        ifAbsent: () => tx.amount,
-      );
-      countsByCategory.update(
-        tx.categoryId,
-        (value) => value + 1,
-        ifAbsent: () => 1,
-      );
-    }
-
-    final items = totalsByCategory.entries.map((entry) {
-      return CategoryStatItem(
-        category: categoryById(entry.key),
-        amount: entry.value,
-        ratio: entry.value / total,
-        count: countsByCategory[entry.key] ?? 1,
-      );
-    }).toList();
-
-    items.sort((a, b) => b.amount.compareTo(a.amount));
-    final frozen = List<CategoryStatItem>.unmodifiable(items);
-    _cachedBreakdowns[type] = frozen;
-    return frozen;
-  }
-
-  List<CategoryStatItem> get expenseCategoryBreakdown =>
-      categoryBreakdown(TransactionType.expense);
-
-  void shiftPeriod(int delta) {
-    switch (_timeDimension) {
-      case TimeDimension.day:
-        _anchorDate = _anchorDate.add(Duration(days: delta));
-      case TimeDimension.week:
-        _anchorDate = _anchorDate.add(Duration(days: delta * 7));
-      case TimeDimension.month:
-        _anchorDate = DateTime(_anchorDate.year, _anchorDate.month + delta, 1);
-      case TimeDimension.quarter:
-        _anchorDate =
-            DateTime(_anchorDate.year, _anchorDate.month + delta * 3, 1);
-      case TimeDimension.year:
-        _anchorDate = DateTime(_anchorDate.year + delta, 1, 1);
-    }
-    notifyListeners();
-  }
-
-  void setSelectedMonth(DateTime month) {
-    _anchorDate = DateTime(month.year, month.month, 1);
-    notifyListeners();
-  }
-
-  void setTimeDimension(TimeDimension dimension) {
-    if (_timeDimension == dimension) return;
-    _timeDimension = dimension;
-    _anchorDate = DateTime(_now.year, _now.month, _now.day);
-    notifyListeners();
-    _scheduleSave();
-  }
-
-  void setBillingStartDay(int day) {
-    final clamped = day.clamp(1, 28);
-    if (_billingStartDay == clamped) return;
-    _billingStartDay = clamped;
-    notifyListeners();
-    _scheduleSave();
-  }
-
-  void cycleSeedTheme() {
-    seedColorNotifier.value =
-        AppSeedTheme.nextPresetColor(seedColorNotifier.value);
-    notifyListeners();
-    _scheduleSave();
-  }
-
-  void setSeedColor(Color color, {bool persist = true}) {
-    if (seedColorNotifier.value.toARGB32() == color.toARGB32()) return;
-    seedColorNotifier.value = color;
-    if (persist) {
-      notifyListeners();
-      _scheduleSave();
-    }
-  }
-
-  void commitSeedColor() {
-    notifyListeners();
-    _scheduleSave();
-  }
-
-  void setThemeMode(ThemeMode mode) {
-    if (themeModeNotifier.value == mode) return;
-    themeModeNotifier.value = mode;
-    notifyListeners();
-    _scheduleSave();
-  }
-
-  void setWallpaperPath(String? path) {
-    wallpaperPathNotifier.value = path;
-    notifyListeners();
-    _scheduleSave();
-  }
-
-  void setWallpaperOpacity(double opacity, {bool persist = true}) {
-    final clamped = opacity.clamp(0.05, 0.65);
-    wallpaperOpacityNotifier.value = clamped;
-    if (persist) {
-      notifyListeners();
-      _scheduleSave();
-    }
-  }
-
-  void commitWallpaperOpacity() {
-    notifyListeners();
-    _scheduleSave();
-  }
-
-  void togglePrivacyMode() {
-    privacyModeNotifier.value = !privacyModeNotifier.value;
-    notifyListeners();
-    _scheduleSave();
-  }
-
-  void setSelectedCategory(String? categoryId) {
-    if (_selectedCategoryId == categoryId) {
-      _selectedCategoryId = null;
-    } else {
-      _selectedCategoryId = categoryId;
-    }
-    notifyListeners();
-  }
-
-  void setMonthlyBudget(double budget) {
-    if (budget <= 0) return;
-    _monthlyBudget = budget;
-    notifyListeners();
-    _scheduleSave();
-  }
+  int get totalRecordedDays => totalTrackedDays;
+  int get totalTransactionCount => totalSpaceTransactionsCount;
+  int get totalCategoryCount => categories.length;
 
   void updateProfile({
     String? nickname,
@@ -979,26 +222,649 @@ class LedgerController extends ChangeNotifier {
     bool clearAvatarPath = false,
   }) {
     if (nickname != null && nickname.trim().isNotEmpty) {
-      _nickname = nickname.trim();
+      final idx = _members.indexWhere((m) => m.id == activeMember.id);
+      if (idx >= 0) {
+        _members[idx] = _members[idx].copyWith(nickname: nickname.trim());
+      }
     }
-    if (gender != null) {
-      _gender = gender;
-    }
+    if (gender != null) _gender = gender;
     if (clearAvatarPath) {
       _avatarPath = null;
     } else if (avatarPath != null) {
       _avatarPath = avatarPath;
     }
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
   }
 
+  // ---- Account & Category Getters (Space-isolated + Account-level RBAC) ----
+  List<AccountModel> get activeSpaceAccounts => _accounts
+      .where((a) => a.ledgerId == activeSpace.id)
+      .toList(growable: false);
+
+  List<AccountModel> get visibleAccounts {
+    final allowed = activeMember.allowedAccountIds;
+    return activeSpaceAccounts
+        .where((a) => allowed.contains(a.id))
+        .toList(growable: false);
+  }
+
+  /// Kept for compatibility in picker sheets that show locked accounts as disabled.
+  List<AccountModel> get accounts => activeSpaceAccounts;
+
+  bool isAccountAllowed(String accountId) {
+    return activeMember.allowedAccountIds.contains(accountId);
+  }
+
+  List<CategoryModel> get categories => _categories
+      .where((c) => c.ledgerId == activeSpace.id)
+      .toList(growable: false);
+
+  List<CategoryModel> get expenseCategories => _categories
+      .where(
+        (c) =>
+            c.ledgerId == activeSpace.id &&
+            c.type == TransactionType.expense &&
+            c.id != transferCategoryId,
+      )
+      .toList(growable: false);
+
+  List<CategoryModel> get incomeCategories => _categories
+      .where(
+        (c) =>
+            c.ledgerId == activeSpace.id &&
+            c.type == TransactionType.income &&
+            c.id != transferCategoryId,
+      )
+      .toList(growable: false);
+
+  CategoryModel categoryById(String id) {
+    if (id == transferCategoryId) {
+      return const CategoryModel(
+        id: transferCategoryId,
+        ledgerId: 'system',
+        name: '内部转账',
+        type: TransactionType.transfer,
+        iconKey: 'arrowLeftRight',
+        containerColorValue: 0xFFE6ECF2,
+        iconColorValue: 0xFF3E5166,
+      );
+    }
+    return _categories.firstWhere(
+      (c) => c.id == id && c.ledgerId == activeSpace.id,
+      orElse: () => _categories.firstWhere(
+        (c) => c.id == id,
+        orElse: () => expenseCategories.isNotEmpty
+            ? expenseCategories.first
+            : _categories.first,
+      ),
+    );
+  }
+
+  AccountModel accountById(String id) {
+    return _accounts.firstWhere(
+      (a) => a.id == id,
+      orElse: () => activeSpaceAccounts.isNotEmpty
+          ? activeSpaceAccounts.first
+          : _accounts.first,
+    );
+  }
+
+  // ---- Atomic Permission Checks ----
+  bool canViewTransaction(TransactionModel tx) {
+    if (tx.ledgerId != activeSpace.id) return false;
+    final role = activeRole;
+    if (role.canViewAllTransactions) return true;
+    return tx.creatorId == activeMember.id;
+  }
+
+  bool canEditTransaction(TransactionModel tx) {
+    if (tx.ledgerId != activeSpace.id) return false;
+    final role = activeRole;
+    if (role.isElderFriendlyMode) return false;
+    if (role.canEditAllTransactions) return true;
+    return role.canEditOwnTransaction && tx.creatorId == activeMember.id;
+  }
+
+  bool canDeleteTransaction(TransactionModel tx) => canEditTransaction(tx);
+
+  // ---- Period Range & Labels ----
+  ({DateTime start, DateTime end}) get activePeriodRange {
+    final y = _selectedMonth.year;
+    final m = _selectedMonth.month;
+    final d = _selectedMonth.day;
+
+    switch (_timeDimension) {
+      case TimeDimension.day:
+        final start = DateTime(y, m, d);
+        return (start: start, end: start.add(const Duration(days: 1)));
+      case TimeDimension.week:
+        final weekdayOffset = _selectedMonth.weekday - 1;
+        final start = DateTime(y, m, d - weekdayOffset);
+        return (start: start, end: start.add(const Duration(days: 7)));
+      case TimeDimension.month:
+        if (_billingStartDay <= 1) {
+          return (start: DateTime(y, m, 1), end: DateTime(y, m + 1, 1));
+        }
+        final start = DateTime(y, m, _billingStartDay);
+        final end = DateTime(y, m + 1, _billingStartDay);
+        return (start: start, end: end);
+      case TimeDimension.quarter:
+        final qStartMonth = ((m - 1) ~/ 3) * 3 + 1;
+        return (
+          start: DateTime(y, qStartMonth, 1),
+          end: DateTime(y, qStartMonth + 3, 1),
+        );
+      case TimeDimension.year:
+        return (start: DateTime(y, 1, 1), end: DateTime(y + 1, 1, 1));
+    }
+  }
+
+  String get activePeriodLabel {
+    switch (_timeDimension) {
+      case TimeDimension.day:
+        return '${_selectedMonth.month}月${_selectedMonth.day}日';
+      case TimeDimension.week:
+        final range = activePeriodRange;
+        final endInc = range.end.subtract(const Duration(days: 1));
+        return '${range.start.month}/${range.start.day}-${endInc.month}/${endInc.day}';
+      case TimeDimension.month:
+        if (_billingStartDay <= 1) {
+          return '${_selectedMonth.year}年 ${_selectedMonth.month}月';
+        }
+        final range = activePeriodRange;
+        final endInclusive = range.end.subtract(const Duration(days: 1));
+        return '${range.start.month}/${range.start.day}-${endInclusive.month}/${endInclusive.day}';
+      case TimeDimension.quarter:
+        final q = ((_selectedMonth.month - 1) ~/ 3) + 1;
+        return '${_selectedMonth.year}年 Q$q';
+      case TimeDimension.year:
+        return '${_selectedMonth.year}年';
+    }
+  }
+
+  bool get isCurrentPeriod {
+    final now = _referenceDate;
+    final range = activePeriodRange;
+    return !now.isBefore(range.start) && now.isBefore(range.end);
+  }
+
+  void resetToCurrentPeriod() {
+    final target = DateTime(_referenceDate.year, _referenceDate.month, 1);
+    if (_selectedMonth == target) return;
+    _selectedMonth = target;
+    _selectedCategoryId = null;
+    _invalidateMemoCache();
+    notifyListeners();
+  }
+
+  void setSelectedMonth(DateTime month) {
+    final target = DateTime(month.year, month.month, 1);
+    if (_selectedMonth == target) return;
+    _selectedMonth = target;
+    _selectedCategoryId = null;
+    _invalidateMemoCache();
+    notifyListeners();
+  }
+
+  // ---- Visible Transactions & Stats (Memoized) ----
+  List<TransactionModel> get monthTransactions {
+    if (_cachedPeriodVersion == _dataVersion) {
+      return _cachedPeriodTransactions;
+    }
+    final range = activePeriodRange;
+    final list = _transactions
+        .where(
+          (tx) =>
+              canViewTransaction(tx) &&
+              !tx.dateTime.isBefore(range.start) &&
+              tx.dateTime.isBefore(range.end),
+        )
+        .toList(growable: false)
+      ..sort((a, b) => b.dateTime.compareTo(a.dateTime));
+    _cachedPeriodVersion = _dataVersion;
+    _cachedPeriodTransactions = list;
+    return list;
+  }
+
+  List<TransactionModel> get filteredTransactions {
+    final list = monthTransactions;
+    if (_selectedCategoryId == null) return list;
+    return list
+        .where((tx) => tx.categoryId == _selectedCategoryId)
+        .toList(growable: false);
+  }
+
+  List<TransactionGroup> get groupedTransactions {
+    if (_cachedGroupedVersion == _dataVersion) {
+      return _cachedGroupedTransactions;
+    }
+    final list = filteredTransactions;
+    final grouped = <DateTime, List<TransactionModel>>{};
+    for (final tx in list) {
+      final dayKey =
+          DateTime(tx.dateTime.year, tx.dateTime.month, tx.dateTime.day);
+      grouped.putIfAbsent(dayKey, () => <TransactionModel>[]).add(tx);
+    }
+    final sortedDays = grouped.keys.toList()..sort((a, b) => b.compareTo(a));
+    final result = sortedDays.map((day) {
+      final txs = grouped[day]!;
+      double expense = 0;
+      double income = 0;
+      for (final tx in txs) {
+        if (tx.type == TransactionType.expense) expense += tx.amount;
+        if (tx.type == TransactionType.income) income += tx.amount;
+      }
+      return TransactionGroup(
+        date: day,
+        label: LedgerFormatters.formatGroupDate(day, _referenceDate),
+        transactions: txs,
+        totalExpense: expense,
+        totalIncome: income,
+      );
+    }).toList(growable: false);
+    _cachedGroupedVersion = _dataVersion;
+    _cachedGroupedTransactions = result;
+    return result;
+  }
+
+  double get monthExpense => monthTransactions
+      .where((tx) => tx.type == TransactionType.expense)
+      .fold(0.0, (sum, tx) => sum + tx.amount);
+
+  double get monthIncome => monthTransactions
+      .where((tx) => tx.type == TransactionType.income)
+      .fold(0.0, (sum, tx) => sum + tx.amount);
+
+  double get monthBalance => monthIncome - monthExpense;
+
+  int get monthTransactionCount => monthTransactions.length;
+
+  double get totalNetWorth =>
+      visibleAccounts.fold(0.0, (sum, acc) => sum + acc.balance);
+
+  double get totalNetAssets => totalNetWorth;
+
+  double get positiveAssets => visibleAccounts
+      .where((a) => a.balance > 0)
+      .fold(0.0, (sum, a) => sum + a.balance);
+
+  double get liabilities => visibleAccounts
+      .where((a) => a.balance < 0)
+      .fold(0.0, (sum, a) => sum + a.balance.abs());
+
+  double get budgetUsageRatio {
+    if (monthlyBudget <= 0) return 0;
+    return (monthExpense / monthlyBudget).clamp(0.0, 1.0);
+  }
+
+  double get remainingBudget => monthlyBudget - monthExpense;
+
+  int get totalSpaceTransactionsCount => _transactions
+      .where((tx) => canViewTransaction(tx))
+      .length;
+
+  int get totalTrackedDays {
+    final days = <DateTime>{};
+    for (final tx in _transactions) {
+      if (canViewTransaction(tx)) {
+        days.add(DateTime(tx.dateTime.year, tx.dateTime.month, tx.dateTime.day));
+      }
+    }
+    return days.length;
+  }
+
+  List<CategoryStatItem> categoryBreakdown(TransactionType type) {
+    final cached = _cachedBreakdown[type];
+    if (cached != null && cached.version == _dataVersion) {
+      return cached.items;
+    }
+    final entries =
+        monthTransactions.where((tx) => tx.type == type).toList(growable: false);
+    final total = entries.fold(0.0, (sum, tx) => sum + tx.amount);
+    if (total <= 0) {
+      _cachedBreakdown[type] =
+          (version: _dataVersion, items: const <CategoryStatItem>[]);
+      return const <CategoryStatItem>[];
+    }
+
+    final map = <String, ({double sum, int count})>{};
+    for (final tx in entries) {
+      final prev = map[tx.categoryId];
+      map[tx.categoryId] = (
+        sum: (prev?.sum ?? 0) + tx.amount,
+        count: (prev?.count ?? 0) + 1,
+      );
+    }
+
+    final items = map.entries
+        .map(
+          (entry) => CategoryStatItem(
+            category: categoryById(entry.key),
+            amount: entry.value.sum,
+            ratio: entry.value.sum / total,
+            count: entry.value.count,
+          ),
+        )
+        .toList(growable: false)
+      ..sort((a, b) => b.amount.compareTo(a.amount));
+    _cachedBreakdown[type] = (version: _dataVersion, items: items);
+    return items;
+  }
+
+  List<MemberStatItem> memberBreakdown(TransactionType type) {
+    final cached = _cachedMemberBreakdown[type];
+    if (cached != null && cached.version == _dataVersion) {
+      return cached.items;
+    }
+    final entries =
+        monthTransactions.where((tx) => tx.type == type).toList(growable: false);
+    final total = entries.fold(0.0, (sum, tx) => sum + tx.amount);
+    if (total <= 0) {
+      _cachedMemberBreakdown[type] =
+          (version: _dataVersion, items: const <MemberStatItem>[]);
+      return const <MemberStatItem>[];
+    }
+
+    final map = <String,
+        ({
+          String name,
+          String roleName,
+          int colorValue,
+          double sum,
+          int count,
+        })>{};
+    for (final tx in entries) {
+      final prev = map[tx.creatorId];
+      map[tx.creatorId] = (
+        name: tx.creatorName,
+        roleName: tx.creatorRoleName,
+        colorValue: tx.creatorAvatarColorValue,
+        sum: (prev?.sum ?? 0) + tx.amount,
+        count: (prev?.count ?? 0) + 1,
+      );
+    }
+
+    final items = map.entries
+        .map(
+          (e) => MemberStatItem(
+            creatorId: e.key,
+            creatorName: e.value.name,
+            roleName: e.value.roleName,
+            avatarColor: Color(e.value.colorValue),
+            amount: e.value.sum,
+            ratio: e.value.sum / total,
+            count: e.value.count,
+          ),
+        )
+        .toList(growable: false)
+      ..sort((a, b) => b.amount.compareTo(a.amount));
+    _cachedMemberBreakdown[type] = (version: _dataVersion, items: items);
+    return items;
+  }
+
+  List<TransactionModel> searchAllTransactions(String query) {
+    final trimmed = query.trim().toLowerCase();
+    final visible = _transactions
+        .where((tx) => canViewTransaction(tx))
+        .toList(growable: false)
+      ..sort((a, b) => b.dateTime.compareTo(a.dateTime));
+    if (trimmed.isEmpty) return visible;
+
+    final tokens = trimmed
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList(growable: false);
+
+    return visible.where((tx) {
+      final catName = categoryById(tx.categoryId).name.toLowerCase();
+      final accName = accountById(tx.accountId).name.toLowerCase();
+      final toAccName = tx.toAccountId != null
+          ? accountById(tx.toAccountId!).name.toLowerCase()
+          : '';
+      final amtStr = tx.amount.toStringAsFixed(2);
+      final amtIntStr = tx.amount.toStringAsFixed(0);
+      final haystack =
+          '${tx.title.toLowerCase()} $catName $accName $toAccName ${tx.creatorName.toLowerCase()} ${tx.creatorRoleName.toLowerCase()} $amtStr $amtIntStr';
+      return tokens.every((token) => haystack.contains(token));
+    }).toList(growable: false);
+  }
+
+  List<String> quickNoteSuggestions(String categoryId) {
+    final name = categoryById(categoryId).name;
+    if (name.contains('餐饮')) {
+      return const ['午餐', '晚餐', '冰美式', '买菜', '外卖'];
+    }
+    if (name.contains('交通')) {
+      return const ['地铁通勤', '打车', '加油', '高速费'];
+    }
+    if (name.contains('办公')) {
+      return const ['办公用品', '云服务', '差旅费', '打印'];
+    }
+    if (name.contains('购物')) {
+      return const ['日用品', '超市采买', '快递'];
+    }
+    return const ['日常开销', '报销', '备忘'];
+  }
+
+  // ---- Space & Perspective Switching ----
+  void switchSpace(String spaceId) {
+    if (_activeSpaceId == spaceId) return;
+    if (!_spaces.any((s) => s.id == spaceId)) return;
+    _activeSpaceId = spaceId;
+    final members = activeSpaceMembers;
+    _activeMemberId = members.first.id;
+    _selectedCategoryId = null;
+    _invalidateMemoCache();
+    notifyListeners();
+    _persistToDisk();
+  }
+
+  void switchPerspective(String memberId) {
+    final member = activeSpaceMembers.where((m) => m.id == memberId).firstOrNull;
+    if (member == null || _activeMemberId == memberId) return;
+    _activeMemberId = memberId;
+    _selectedCategoryId = null;
+    _invalidateMemoCache();
+    notifyListeners();
+    _persistToDisk();
+  }
+
+  LedgerSpace createSpace({
+    required String name,
+    required LedgerSpaceType type,
+    required double monthlyBudget,
+    required int colorValue,
+  }) {
+    final spaceId = 'space_${DateTime.now().microsecondsSinceEpoch}';
+    final space = LedgerSpace(
+      id: spaceId,
+      name: name.trim().isEmpty ? type.label : name.trim(),
+      type: type,
+      monthlyBudget: monthlyBudget <= 0 ? 5000 : monthlyBudget,
+      colorValue: colorValue,
+      createdAt: DateTime.now(),
+    );
+    _spaces.add(space);
+
+    final adminRole = MemberRoleConfig(
+      id: 'role_${spaceId}_admin',
+      ledgerId: spaceId,
+      name: '空间管理员',
+      description: '拥有该空间全部管理与记账权限',
+      canViewAllTransactions: true,
+      canViewTotalAssets: true,
+      canCreateTransaction: true,
+      canEditOwnTransaction: true,
+      canEditAllTransactions: true,
+      canTransfer: true,
+      canManageAccountsAndBudget: true,
+      canManageMembers: true,
+      isElderFriendlyMode: false,
+    );
+    _roles.add(adminRole);
+
+    final defaultAcc = AccountModel(
+      id: 'acc_${spaceId}_default',
+      ledgerId: spaceId,
+      name: '默认现金账户',
+      subtitle: '日常收支',
+      balance: 0,
+      iconKey: 'wallet',
+      containerColorValue: 0xFFDDF0FF,
+      iconColorValue: 0xFF00639B,
+    );
+    _accounts.add(defaultAcc);
+
+    final creator = LedgerMember(
+      id: 'mem_${spaceId}_owner',
+      ledgerId: spaceId,
+      nickname: '我',
+      roleConfigId: adminRole.id,
+      avatarColorValue: colorValue,
+      allowedAccountIds: <String>[defaultAcc.id],
+    );
+    _members.add(creator);
+
+    _categories.addAll(_buildDefaultCategoriesForSpace(spaceId));
+
+    _activeSpaceId = spaceId;
+    _activeMemberId = creator.id;
+    _selectedCategoryId = null;
+    _invalidateMemoCache();
+    notifyListeners();
+    _persistToDisk();
+    return space;
+  }
+
+  // ---- Dynamic Role & Member Governance ----
+  MemberRoleConfig saveRoleConfig(MemberRoleConfig config) {
+    final idx = _roles.indexWhere((r) => r.id == config.id);
+    if (idx >= 0) {
+      _roles[idx] = config;
+    } else {
+      _roles.add(config);
+    }
+    _invalidateMemoCache();
+    notifyListeners();
+    _persistToDisk();
+    return config;
+  }
+
+  LedgerMember saveMember(LedgerMember member) {
+    final idx = _members.indexWhere((m) => m.id == member.id);
+    if (idx >= 0) {
+      _members[idx] = member;
+    } else {
+      _members.add(member);
+    }
+    _invalidateMemoCache();
+    notifyListeners();
+    _persistToDisk();
+    return member;
+  }
+
+  // ---- Period & Filter Actions ----
+  void shiftPeriod(int delta) {
+    switch (_timeDimension) {
+      case TimeDimension.day:
+        _selectedMonth = _selectedMonth.add(Duration(days: delta));
+      case TimeDimension.week:
+        _selectedMonth = _selectedMonth.add(Duration(days: delta * 7));
+      case TimeDimension.month:
+        _selectedMonth =
+            DateTime(_selectedMonth.year, _selectedMonth.month + delta, 1);
+      case TimeDimension.quarter:
+        _selectedMonth =
+            DateTime(_selectedMonth.year, _selectedMonth.month + delta * 3, 1);
+      case TimeDimension.year:
+        _selectedMonth =
+            DateTime(_selectedMonth.year + delta, _selectedMonth.month, 1);
+    }
+    _selectedCategoryId = null;
+    _invalidateMemoCache();
+    notifyListeners();
+  }
+
+  void setTimeDimension(TimeDimension dimension) {
+    if (_timeDimension == dimension) return;
+    _timeDimension = dimension;
+    _selectedCategoryId = null;
+    _invalidateMemoCache();
+    notifyListeners();
+    _persistToDisk();
+  }
+
+  void setBillingStartDay(int day) {
+    final clamped = day.clamp(1, 28);
+    if (_billingStartDay == clamped) return;
+    _billingStartDay = clamped;
+    _invalidateMemoCache();
+    notifyListeners();
+    _persistToDisk();
+  }
+
+  void setSelectedCategory(String? categoryId) {
+    if (_selectedCategoryId == categoryId) {
+      _selectedCategoryId = null;
+    } else {
+      _selectedCategoryId = categoryId;
+    }
+    _invalidateMemoCache();
+    notifyListeners();
+  }
+
+  void togglePrivacyMode() {
+    _privacyMode = !_privacyMode;
+    notifyListeners();
+    _persistToDisk();
+  }
+
+  void setMonthlyBudget(double budget) {
+    if (!activeRole.canManageAccountsAndBudget) return;
+    if (budget <= 0) return;
+    final idx = _spaces.indexWhere((s) => s.id == activeSpace.id);
+    if (idx >= 0) {
+      _spaces[idx] = _spaces[idx].copyWith(monthlyBudget: budget);
+      notifyListeners();
+      _persistToDisk();
+    }
+  }
+
+  // ---- Theme & Wallpaper ----
+  void setSeedColor(Color color, {bool persist = true}) {
+    if (seedColorNotifier.value.toARGB32() == color.toARGB32()) return;
+    seedColorNotifier.value = color;
+    if (persist) _persistToDisk();
+  }
+
+  void commitSeedColor() => _persistToDisk();
+
+  void setThemeMode(ThemeMode mode) {
+    if (themeModeNotifier.value == mode) return;
+    themeModeNotifier.value = mode;
+    _persistToDisk();
+  }
+
+  void setWallpaperPath(String? path) {
+    wallpaperPathNotifier.value = path;
+    _persistToDisk();
+  }
+
+  void setWallpaperOpacity(double opacity, {bool persist = true}) {
+    wallpaperOpacityNotifier.value = opacity.clamp(0.05, 0.45);
+    if (persist) _persistToDisk();
+  }
+
+  void commitWallpaperOpacity() => _persistToDisk();
+
+  // ---- Security Lock ----
   void enablePinLock(String pin) {
     _lockType = AppLockType.pin;
     _lockSecret = pin;
     _isLocked = false;
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
   }
 
   void enablePatternLock(String pattern) {
@@ -1006,33 +872,23 @@ class LedgerController extends ChangeNotifier {
     _lockSecret = pattern;
     _isLocked = false;
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
   }
 
   void enableBiometricLock() {
     _lockType = AppLockType.biometric;
-    _lockSecret = null;
+    _lockSecret = '';
     _isLocked = false;
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
   }
 
   void disableLock() {
     _lockType = AppLockType.none;
-    _lockSecret = null;
+    _lockSecret = '';
     _isLocked = false;
     notifyListeners();
-    _scheduleSave();
-  }
-
-  bool verifyLockSecret(String input) {
-    if (_lockSecret == null) return false;
-    final ok = _lockSecret == input;
-    if (ok) {
-      _isLocked = false;
-      notifyListeners();
-    }
-    return ok;
+    _persistToDisk();
   }
 
   void lock() {
@@ -1041,114 +897,165 @@ class LedgerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool verifyLockSecret(String input) {
+    if (_lockType == AppLockType.none) return true;
+    if (input == _lockSecret) {
+      _isLocked = false;
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
   void unlock() {
-    if (!_isLocked) return;
     _isLocked = false;
     notifyListeners();
   }
 
+  void unlockWithBiometrics() => unlock();
+
+  // ---- Custom Category CRUD ----
   CategoryModel addCustomCategory({
     required String name,
     required TransactionType type,
     required String iconKey,
-    required CategoryColorSwatch swatch,
+    CategoryColorSwatch? swatch,
+    int? containerColorValue,
+    int? iconColorValue,
   }) {
+    final cColor =
+        swatch?.containerColor.toARGB32() ?? containerColorValue ?? 0xFFE3F2DC;
+    final iColor =
+        swatch?.iconColor.toARGB32() ?? iconColorValue ?? 0xFF235224;
     final category = CategoryModel(
       id: 'cat_custom_${DateTime.now().microsecondsSinceEpoch}',
+      ledgerId: activeSpace.id,
       name: name.trim(),
       type: type,
       iconKey: iconKey,
-      containerColorValue: swatch.containerColor.toARGB32(),
-      iconColorValue: swatch.iconColor.toARGB32(),
+      containerColorValue: cColor,
+      iconColorValue: iColor,
       isCustom: true,
     );
-    _categories = <CategoryModel>[..._categories, category];
-    _invalidateMemoCache();
+    _categories.add(category);
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
     return category;
   }
 
-  bool deleteCustomCategory(String categoryId) {
-    final index = _categories.indexWhere((c) => c.id == categoryId);
-    if (index == -1) return false;
-    final target = _categories[index];
-    if (!target.isCustom) return false;
-
-    final fallback = _categories.firstWhere(
-      (c) => c.type == target.type && c.id != categoryId,
-      orElse: () => _categories.first,
+  bool deleteCustomCategory(String id) {
+    final idx = _categories.indexWhere(
+      (c) => c.id == id && c.ledgerId == activeSpace.id && c.isCustom,
     );
-
-    _categories = List<CategoryModel>.from(_categories)..removeAt(index);
-    _transactions = _transactions.map((tx) {
-      if (tx.categoryId == categoryId) {
-        return tx.copyWith(categoryId: fallback.id);
-      }
-      return tx;
-    }).toList(growable: false);
-
-    if (_selectedCategoryId == categoryId) {
-      _selectedCategoryId = null;
-    }
-
+    if (idx < 0) return false;
+    _categories.removeAt(idx);
+    if (_selectedCategoryId == id) _selectedCategoryId = null;
     _invalidateMemoCache();
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
     return true;
   }
 
+  // ---- Account CRUD ----
   AccountModel addAccount({
     required String name,
     required String subtitle,
     required double balance,
     required String iconKey,
-    required CategoryColorSwatch swatch,
+    CategoryColorSwatch? swatch,
+    int? containerColorValue,
+    int? iconColorValue,
   }) {
+    final cColor =
+        swatch?.containerColor.toARGB32() ?? containerColorValue ?? 0xFFDDF0FF;
+    final iColor =
+        swatch?.iconColor.toARGB32() ?? iconColorValue ?? 0xFF00639B;
     final account = AccountModel(
       id: 'acc_${DateTime.now().microsecondsSinceEpoch}',
+      ledgerId: activeSpace.id,
       name: name.trim(),
-      subtitle: subtitle.trim().isEmpty ? '自定义账户' : subtitle.trim(),
+      subtitle: subtitle.trim().isEmpty ? '个人资产' : subtitle.trim(),
       balance: balance,
       iconKey: iconKey,
-      containerColorValue: swatch.containerColor.toARGB32(),
-      iconColorValue: swatch.iconColor.toARGB32(),
+      containerColorValue: cColor,
+      iconColorValue: iColor,
     );
-    _accounts = <AccountModel>[..._accounts, account];
+    _accounts.add(account);
+
+    // Grant access to the creator and any admin role members in the space
+    for (int i = 0; i < _members.length; i++) {
+      final m = _members[i];
+      if (m.ledgerId != activeSpace.id) continue;
+      final r = roleById(m.roleConfigId);
+      if (m.id == activeMember.id || r.canManageAccountsAndBudget) {
+        if (!m.allowedAccountIds.contains(account.id)) {
+          _members[i] = m.copyWith(
+            allowedAccountIds: <String>[...m.allowedAccountIds, account.id],
+          );
+        }
+      }
+    }
+
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
     return account;
   }
 
-  void updateAccount(AccountModel updated) {
-    _accounts = _accounts
-        .map((acc) => acc.id == updated.id ? updated : acc)
-        .toList(growable: false);
+  bool deleteAccount(String id) {
+    if (activeSpaceAccounts.length <= 1) return false;
+    final idx = _accounts.indexWhere((a) => a.id == id);
+    if (idx < 0) return false;
+    _accounts.removeAt(idx);
+    for (int i = 0; i < _members.length; i++) {
+      final m = _members[i];
+      if (m.allowedAccountIds.contains(id)) {
+        _members[i] = m.copyWith(
+          allowedAccountIds:
+              m.allowedAccountIds.where((aid) => aid != id).toList(),
+        );
+      }
+    }
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
+    return true;
   }
 
-  bool deleteAccount(String accountId) {
-    if (_accounts.length <= 1) return false;
-    final exists = _accounts.any((a) => a.id == accountId);
-    if (!exists) return false;
-
-    final fallbackId = _accounts.firstWhere((a) => a.id != accountId).id;
-    _accounts = _accounts.where((a) => a.id != accountId).toList(growable: false);
-    _transactions = _transactions.map((tx) {
-      final nextAccountId =
-          tx.accountId == accountId ? fallbackId : tx.accountId;
-      final nextToAccountId =
-          tx.toAccountId == accountId ? fallbackId : tx.toAccountId;
-      return tx.copyWith(
-        accountId: nextAccountId,
-        toAccountId: nextToAccountId,
-      );
-    }).toList(growable: false);
-
+  bool updateAccount(AccountModel updated) {
+    final idx = _accounts.indexWhere((a) => a.id == updated.id);
+    if (idx < 0) return false;
+    _accounts[idx] = updated;
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
     return true;
+  }
+
+  // ---- Transaction CRUD + Balance Sync ----
+  void _applyBalanceDelta(TransactionModel tx, {required int multiplier}) {
+    final fromIdx = _accounts.indexWhere((a) => a.id == tx.accountId);
+    if (fromIdx < 0) return;
+
+    switch (tx.type) {
+      case TransactionType.expense:
+        _accounts[fromIdx] = _accounts[fromIdx].copyWith(
+          balance: _accounts[fromIdx].balance - tx.amount * multiplier,
+        );
+      case TransactionType.income:
+        _accounts[fromIdx] = _accounts[fromIdx].copyWith(
+          balance: _accounts[fromIdx].balance + tx.amount * multiplier,
+        );
+      case TransactionType.transfer:
+        _accounts[fromIdx] = _accounts[fromIdx].copyWith(
+          balance: _accounts[fromIdx].balance - tx.amount * multiplier,
+        );
+        if (tx.toAccountId != null) {
+          final toIdx = _accounts.indexWhere((a) => a.id == tx.toAccountId);
+          if (toIdx >= 0) {
+            _accounts[toIdx] = _accounts[toIdx].copyWith(
+              balance: _accounts[toIdx].balance + tx.amount * multiplier,
+            );
+          }
+        }
+    }
   }
 
   TransactionModel addTransaction({
@@ -1162,188 +1069,1053 @@ class LedgerController extends ChangeNotifier {
   }) {
     final resolvedCategoryId =
         type == TransactionType.transfer ? transferCategoryId : categoryId;
-    final resolvedTitle = _resolveTitle(
-      title: title,
-      type: type,
-      categoryId: resolvedCategoryId,
-      accountId: accountId,
-      toAccountId: toAccountId,
-    );
+    final cleanTitle = title.trim().isEmpty
+        ? (type == TransactionType.transfer
+            ? '${accountById(accountId).name} → ${accountById(toAccountId ?? accountId).name}'
+            : categoryById(resolvedCategoryId).name)
+        : title.trim();
 
     final tx = TransactionModel(
       id: 'tx_${DateTime.now().microsecondsSinceEpoch}',
-      title: resolvedTitle,
+      ledgerId: activeSpace.id,
+      title: cleanTitle,
       amount: amount,
       type: type,
       categoryId: resolvedCategoryId,
       accountId: accountId,
       toAccountId: type == TransactionType.transfer ? toAccountId : null,
       dateTime: dateTime ?? DateTime.now(),
+      creatorId: activeMember.id,
+      creatorName: activeMember.nickname,
+      creatorRoleName: activeRole.name,
+      creatorAvatarColorValue: activeMember.avatarColorValue,
     );
 
-    _transactions = <TransactionModel>[tx, ..._transactions];
-    _applyTransactionEffect(tx, sign: 1);
-    _anchorDate = DateTime(tx.dateTime.year, tx.dateTime.month, tx.dateTime.day);
+    _transactions.add(tx);
+    _applyBalanceDelta(tx, multiplier: 1);
     _invalidateMemoCache();
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
     return tx;
   }
 
   TransactionModel? updateTransaction(TransactionModel updated) {
-    final index = _transactions.indexWhere((tx) => tx.id == updated.id);
-    if (index == -1) return null;
+    final idx = _transactions.indexWhere((t) => t.id == updated.id);
+    if (idx < 0) return null;
+    final oldTx = _transactions[idx];
+    if (!canEditTransaction(oldTx)) return null;
 
-    final oldTx = _transactions[index];
-    _applyTransactionEffect(oldTx, sign: -1);
-
-    final resolvedCategoryId = updated.type == TransactionType.transfer
+    _applyBalanceDelta(oldTx, multiplier: -1);
+    final resolvedCatId = updated.type == TransactionType.transfer
         ? transferCategoryId
         : updated.categoryId;
     final normalized = updated.copyWith(
-      categoryId: resolvedCategoryId,
-      toAccountId:
-          updated.type == TransactionType.transfer ? updated.toAccountId : null,
-      clearToAccountId: updated.type != TransactionType.transfer,
-      title: _resolveTitle(
-        title: updated.title,
-        type: updated.type,
-        categoryId: resolvedCategoryId,
-        accountId: updated.accountId,
-        toAccountId: updated.toAccountId,
-      ),
+      categoryId: resolvedCatId,
+      title: updated.title.trim().isEmpty
+          ? (updated.type == TransactionType.transfer
+              ? '${accountById(updated.accountId).name} → ${accountById(updated.toAccountId ?? updated.accountId).name}'
+              : categoryById(resolvedCatId).name)
+          : updated.title.trim(),
     );
-
-    final nextList = List<TransactionModel>.from(_transactions);
-    nextList[index] = normalized;
-    _transactions = nextList;
-    _applyTransactionEffect(normalized, sign: 1);
-    _anchorDate = DateTime(
-      normalized.dateTime.year,
-      normalized.dateTime.month,
-      normalized.dateTime.day,
-    );
+    _transactions[idx] = normalized;
+    _applyBalanceDelta(normalized, multiplier: 1);
     _invalidateMemoCache();
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
     return normalized;
   }
 
   TransactionModel? deleteTransaction(String id) {
-    final index = _transactions.indexWhere((tx) => tx.id == id);
-    if (index == -1) return null;
-    final removed = _transactions[index];
-    _transactions = List<TransactionModel>.from(_transactions)..removeAt(index);
-    _applyTransactionEffect(removed, sign: -1);
+    final idx = _transactions.indexWhere((tx) => tx.id == id);
+    if (idx < 0) return null;
+    final removed = _transactions[idx];
+    if (!canDeleteTransaction(removed)) return null;
+
+    _transactions.removeAt(idx);
+    _applyBalanceDelta(removed, multiplier: -1);
     _invalidateMemoCache();
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
     return removed;
   }
 
   void restoreTransaction(TransactionModel tx) {
-    if (_transactions.any((item) => item.id == tx.id)) return;
-    _transactions = <TransactionModel>[tx, ..._transactions];
-    _applyTransactionEffect(tx, sign: 1);
+    if (_transactions.any((e) => e.id == tx.id)) return;
+    _transactions.add(tx);
+    _applyBalanceDelta(tx, multiplier: 1);
     _invalidateMemoCache();
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
   }
 
-  String _resolveTitle({
-    required String title,
-    required TransactionType type,
-    required String categoryId,
-    required String accountId,
-    String? toAccountId,
-  }) {
-    final trimmed = title.trim();
-    if (trimmed.isNotEmpty) return trimmed;
-    if (type == TransactionType.transfer) {
-      final fromName = accountById(accountId).name;
-      final toName =
-          toAccountId != null ? accountById(toAccountId).name : '目标账户';
-      return '$fromName → $toName';
+  // ---- Export CSV (Perspective-Aware) ----
+  String exportCsv() {
+    final buffer = StringBuffer()
+      ..writeln('账本空间,时间,类型,分类,账户,转入账户,金额,记录人,角色,备注');
+    final visible = _transactions
+        .where((tx) => canViewTransaction(tx))
+        .toList(growable: false)
+      ..sort((a, b) => b.dateTime.compareTo(a.dateTime));
+
+    for (final tx in visible) {
+      final cat = categoryById(tx.categoryId).name;
+      final acc = accountById(tx.accountId).name;
+      final toAcc =
+          tx.toAccountId != null ? accountById(tx.toAccountId!).name : '';
+      final timeStr =
+          '${tx.dateTime.year}-${tx.dateTime.month.toString().padLeft(2, '0')}-${tx.dateTime.day.toString().padLeft(2, '0')} ${LedgerFormatters.formatTime(tx.dateTime)}';
+      final escapedTitle = tx.title.replaceAll('"', '""');
+      buffer.writeln(
+        '"${activeSpace.name}",$timeStr,${tx.type.label},$cat,$acc,$toAcc,${tx.amount.toStringAsFixed(2)},${tx.creatorName},${tx.creatorRoleName},"$escapedTitle"',
+      );
     }
-    return categoryById(categoryId).name;
+    return buffer.toString();
   }
 
-  void _applyTransactionEffect(TransactionModel tx, {required int sign}) {
-    switch (tx.type) {
-      case TransactionType.expense:
-        _applyAccountDelta(tx.accountId, -tx.amount * sign);
-      case TransactionType.income:
-        _applyAccountDelta(tx.accountId, tx.amount * sign);
-      case TransactionType.transfer:
-        _applyAccountDelta(tx.accountId, -tx.amount * sign);
-        if (tx.toAccountId != null && tx.toAccountId != tx.accountId) {
-          _applyAccountDelta(tx.toAccountId!, tx.amount * sign);
+  String exportBackupJson() {
+    return const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
+      'version': 2,
+      'activeSpaceId': _activeSpaceId,
+      'activeMemberId': _activeMemberId,
+      'billingStartDay': _billingStartDay,
+      'timeDimension': _timeDimension.name,
+      'privacyMode': _privacyMode,
+      'seedColorValue': seedColorNotifier.value.toARGB32(),
+      'themeMode': themeModeNotifier.value.name,
+      'wallpaperPath': wallpaperPathNotifier.value,
+      'wallpaperOpacity': wallpaperOpacityNotifier.value,
+      'lockType': _lockType.name,
+      'lockSecret': _lockSecret,
+      'spaces': _spaces.map((e) => e.toJson()).toList(),
+      'roles': _roles.map((e) => e.toJson()).toList(),
+      'members': _members.map((e) => e.toJson()).toList(),
+      'categories': _categories.map((e) => e.toJson()).toList(),
+      'accounts': _accounts.map((e) => e.toJson()).toList(),
+      'transactions': _transactions.map((e) => e.toJson()).toList(),
+    });
+  }
+
+  // ---- Persistence & Stress Test ----
+  Future<void> loadFromDisk() async {
+    if (!enablePersistence) return;
+    isLoadingNotifier.value = true;
+    final sw = Stopwatch()..start();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_storageKey);
+      if (raw == null || raw.isEmpty) return;
+
+      final map = raw.length > 32768
+          ? await compute(_decodeBackupPayload, raw)
+          : jsonDecode(raw) as Map<String, dynamic>;
+      _applyDecodedMap(map);
+    } catch (_) {
+      // Fall back to demo data if corrupted
+    } finally {
+      sw.stop();
+      _lastLoadDurationMs = sw.elapsedMilliseconds;
+      isLoadingNotifier.value = false;
+      notifyListeners();
+    }
+  }
+
+  bool importBackupJson(String raw) {
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      if (!_applyDecodedMap(map)) return false;
+      notifyListeners();
+      _persistToDisk();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _applyDecodedMap(Map<String, dynamic> map) {
+    final rawSpaces = map['spaces'];
+    final rawRoles = map['roles'];
+    final rawMembers = map['members'];
+    final rawCategories = map['categories'];
+    final rawAccounts = map['accounts'];
+    final rawTransactions = map['transactions'];
+
+    if (rawSpaces is! List ||
+        rawRoles is! List ||
+        rawMembers is! List ||
+        rawCategories is! List ||
+        rawAccounts is! List ||
+        rawTransactions is! List) {
+      return false;
+    }
+
+    final parsedSpaces = rawSpaces
+        .map((e) => LedgerSpace.fromJson(e as Map<String, dynamic>))
+        .toList();
+    final parsedRoles = rawRoles
+        .map((e) => MemberRoleConfig.fromJson(e as Map<String, dynamic>))
+        .toList();
+    final parsedMembers = rawMembers
+        .map((e) => LedgerMember.fromJson(e as Map<String, dynamic>))
+        .toList();
+    final parsedCategories = rawCategories
+        .map((e) => CategoryModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+    final parsedAccounts = rawAccounts
+        .map((e) => AccountModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+    final parsedTransactions = rawTransactions
+        .map((e) => TransactionModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+
+    if (parsedSpaces.isEmpty || parsedRoles.isEmpty || parsedMembers.isEmpty) {
+      return false;
+    }
+
+    _spaces = parsedSpaces;
+    _roles = parsedRoles;
+    _members = parsedMembers;
+    _categories = parsedCategories;
+    _accounts = parsedAccounts;
+    _transactions = parsedTransactions;
+
+    final savedSpaceId = map['activeSpaceId'] as String?;
+    _activeSpaceId = _spaces.any((s) => s.id == savedSpaceId)
+        ? savedSpaceId!
+        : _spaces.first.id;
+    final savedMemberId = map['activeMemberId'] as String?;
+    _activeMemberId = activeSpaceMembers.any((m) => m.id == savedMemberId)
+        ? savedMemberId!
+        : activeSpaceMembers.first.id;
+
+    final startDay = map['billingStartDay'];
+    if (startDay is int) _billingStartDay = startDay.clamp(1, 28);
+
+    final dimName = map['timeDimension'];
+    if (dimName is String) {
+      for (final d in TimeDimension.values) {
+        if (d.name == dimName) {
+          _timeDimension = d;
+          break;
         }
+      }
     }
+
+    final privacy = map['privacyMode'];
+    if (privacy is bool) _privacyMode = privacy;
+
+    final seedColorValue = map['seedColorValue'];
+    if (seedColorValue is int) seedColorNotifier.value = Color(seedColorValue);
+
+    final modeName = map['themeMode'];
+    if (modeName is String) {
+      for (final mode in ThemeMode.values) {
+        if (mode.name == modeName) {
+          themeModeNotifier.value = mode;
+          break;
+        }
+      }
+    }
+
+    final wpPath = map['wallpaperPath'];
+    wallpaperPathNotifier.value = wpPath is String ? wpPath : null;
+
+    final wpOpacity = map['wallpaperOpacity'];
+    if (wpOpacity is num) {
+      wallpaperOpacityNotifier.value = wpOpacity.toDouble().clamp(0.05, 0.45);
+    }
+
+    final lockName = map['lockType'];
+    if (lockName is String) {
+      for (final lt in AppLockType.values) {
+        if (lt.name == lockName) {
+          _lockType = lt;
+          break;
+        }
+      }
+    }
+    _lockSecret = map['lockSecret'] as String? ?? '';
+    _isLocked = _lockType != AppLockType.none;
+
+    _invalidateMemoCache();
+    return true;
   }
 
-  void _applyAccountDelta(String accountId, double delta) {
-    _accounts = _accounts.map((acc) {
-      if (acc.id != accountId) return acc;
-      return acc.copyWith(balance: acc.balance + delta);
-    }).toList(growable: false);
+  Future<void> _persistToDisk() async {
+    if (!enablePersistence) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_storageKey, exportBackupJson());
+    } catch (_) {
+      // Ignore persistence failures
+    }
   }
 
   void resetDemoData() {
-    _anchorDate = DateTime(_now.year, _now.month, _now.day);
     _selectedCategoryId = null;
-    _monthlyBudget = 3000.0;
-    _initDefaults();
-    _invalidateMemoCache();
+    _initDemoData();
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
   }
 
-  /// Generates [count] realistic transactions across recent months for 120fps & search stress testing.
   void generateStressTestTransactions({int count = 1000}) {
     final rng = math.Random(42);
     final expCats = expenseCategories;
     final incCats = incomeCategories;
-    final accs = _accounts;
-    final generated = <TransactionModel>[];
+    final accs = activeSpaceAccounts;
+    final members = activeSpaceMembers;
+    if (expCats.isEmpty || accs.isEmpty || members.isEmpty) return;
 
-    for (int i = 0; i < count; i++) {
-      final isIncome = i % 14 == 0;
-      final type = isIncome ? TransactionType.income : TransactionType.expense;
+    final now = _referenceDate;
+    final sampleTitles = <String>[
+      '瑞幸冰美式',
+      '午餐便当',
+      '地铁通勤',
+      '盒马采买',
+      '打车出行',
+      '办公用品',
+      '云服务续费',
+      '差旅报销',
+    ];
+
+    final generated = List<TransactionModel>.generate(count, (i) {
+      final isIncome = i % 10 == 0 && incCats.isNotEmpty;
       final cat = isIncome
           ? incCats[rng.nextInt(incCats.length)]
           : expCats[rng.nextInt(expCats.length)];
       final acc = accs[rng.nextInt(accs.length)];
-      final daysAgo = rng.nextInt(365);
-      final dt = _now.subtract(
-        Duration(
-          days: daysAgo,
-          hours: rng.nextInt(14),
-          minutes: rng.nextInt(60),
-        ),
+      final mem = members[rng.nextInt(members.length)];
+      final role = roleById(mem.roleConfigId);
+      final dayOffset = rng.nextInt(90);
+      final date = DateTime(
+        now.year,
+        now.month,
+        now.day - dayOffset,
+        8 + rng.nextInt(14),
+        rng.nextInt(60),
       );
-      final amount = isIncome
-          ? (800 + rng.nextInt(5000)).toDouble()
-          : (6 + rng.nextInt(260) + rng.nextDouble()).clamp(1.0, 999.0);
-      final notes = _defaultNoteSuggestions[cat.id] ?? <String>[cat.name];
-      final note = notes[rng.nextInt(notes.length)];
-
-      generated.add(
-        TransactionModel(
-          id: 'tx_stress_${DateTime.now().microsecondsSinceEpoch}_$i',
-          title: '$note #${i + 1}',
-          amount: double.parse(amount.toStringAsFixed(2)),
-          type: type,
-          categoryId: cat.id,
-          accountId: acc.id,
-          dateTime: dt,
-        ),
+      return TransactionModel(
+        id: 'stress_${now.microsecondsSinceEpoch}_$i',
+        ledgerId: activeSpace.id,
+        title: sampleTitles[rng.nextInt(sampleTitles.length)],
+        amount: ((rng.nextDouble() * 180) + 6).roundToDouble(),
+        type: isIncome ? TransactionType.income : TransactionType.expense,
+        categoryId: cat.id,
+        accountId: acc.id,
+        dateTime: date,
+        creatorId: mem.id,
+        creatorName: mem.nickname,
+        creatorRoleName: role.name,
+        creatorAvatarColorValue: mem.avatarColorValue,
       );
-    }
+    });
 
-    _transactions = <TransactionModel>[...generated, ..._transactions];
+    _transactions.addAll(generated);
     _invalidateMemoCache();
     notifyListeners();
-    _scheduleSave();
+    _persistToDisk();
+  }
+
+  // ---- Built-in 3 Multi-Scenario Demo Spaces ----
+  List<CategoryModel> _buildDefaultCategoriesForSpace(String spaceId) {
+    return <CategoryModel>[
+      CategoryModel(
+        id: '${spaceId}_cat_food',
+        ledgerId: spaceId,
+        name: '餐饮',
+        type: TransactionType.expense,
+        iconKey: 'utensils',
+        containerColorValue: 0xFFE3F2DC,
+        iconColorValue: 0xFF235224,
+      ),
+      CategoryModel(
+        id: '${spaceId}_cat_transport',
+        ledgerId: spaceId,
+        name: '交通',
+        type: TransactionType.expense,
+        iconKey: 'bus',
+        containerColorValue: 0xFFDDF0FF,
+        iconColorValue: 0xFF00639B,
+      ),
+      CategoryModel(
+        id: '${spaceId}_cat_shopping',
+        ledgerId: spaceId,
+        name: '购物',
+        type: TransactionType.expense,
+        iconKey: 'shoppingBag',
+        containerColorValue: 0xFFEFE4FF,
+        iconColorValue: 0xFF5D3A9B,
+      ),
+      CategoryModel(
+        id: '${spaceId}_cat_fun',
+        ledgerId: spaceId,
+        name: '娱乐',
+        type: TransactionType.expense,
+        iconKey: 'clapperboard',
+        containerColorValue: 0xFFFFE5EE,
+        iconColorValue: 0xFF9C2955,
+      ),
+      CategoryModel(
+        id: '${spaceId}_cat_home',
+        ledgerId: spaceId,
+        name: '居家',
+        type: TransactionType.expense,
+        iconKey: 'home',
+        containerColorValue: 0xFFE2F4EA,
+        iconColorValue: 0xFF1B6E44,
+      ),
+      CategoryModel(
+        id: '${spaceId}_cat_health',
+        ledgerId: spaceId,
+        name: '医疗',
+        type: TransactionType.expense,
+        iconKey: 'heartPulse',
+        containerColorValue: 0xFFFFE7D9,
+        iconColorValue: 0xFF9E421B,
+      ),
+      CategoryModel(
+        id: '${spaceId}_cat_office',
+        ledgerId: spaceId,
+        name: '办公',
+        type: TransactionType.expense,
+        iconKey: 'briefcase',
+        containerColorValue: 0xFFE5ECFF,
+        iconColorValue: 0xFF284EA7,
+      ),
+      CategoryModel(
+        id: '${spaceId}_cat_salary',
+        ledgerId: spaceId,
+        name: '薪资',
+        type: TransactionType.income,
+        iconKey: 'briefcase',
+        containerColorValue: 0xFFE2F4EA,
+        iconColorValue: 0xFF1B6E44,
+      ),
+      CategoryModel(
+        id: '${spaceId}_cat_invest',
+        ledgerId: spaceId,
+        name: '回款',
+        type: TransactionType.income,
+        iconKey: 'trendingUp',
+        containerColorValue: 0xFFFFF0C7,
+        iconColorValue: 0xFF7A5600,
+      ),
+      CategoryModel(
+        id: '${spaceId}_cat_gift',
+        ledgerId: spaceId,
+        name: '红包',
+        type: TransactionType.income,
+        iconKey: 'gift',
+        containerColorValue: 0xFFFFE5EE,
+        iconColorValue: 0xFF9C2955,
+      ),
+    ];
+  }
+
+  void _initDemoData() {
+    final now = _referenceDate;
+    final y = now.year;
+    final m = now.month;
+    final d = now.day;
+
+    const famId = 'space_family';
+    const comId = 'space_company';
+    const poolId = 'space_pool';
+
+    _spaces = <LedgerSpace>[
+      LedgerSpace(
+        id: famId,
+        name: '温馨大家庭',
+        type: LedgerSpaceType.family,
+        monthlyBudget: 12000,
+        colorValue: 0xFF3E6846,
+        createdAt: DateTime(y, m, 1),
+      ),
+      LedgerSpace(
+        id: comId,
+        name: '星辰科技财务账',
+        type: LedgerSpaceType.company,
+        monthlyBudget: 80000,
+        colorValue: 0xFF284EA7,
+        createdAt: DateTime(y, m, 1),
+      ),
+      LedgerSpace(
+        id: poolId,
+        name: '川西自驾集体公费',
+        type: LedgerSpaceType.groupPool,
+        monthlyBudget: 15000,
+        colorValue: 0xFF9E421B,
+        createdAt: DateTime(y, m, 1),
+      ),
+    ];
+
+    _roles = <MemberRoleConfig>[
+      // 1. 温馨大家庭 Roles
+      const MemberRoleConfig(
+        id: 'role_fam_manager',
+        ledgerId: famId,
+        name: '家庭总管',
+        description: '管理家庭预算、所有账户及成员权限',
+        canViewAllTransactions: true,
+        canViewTotalAssets: true,
+        canCreateTransaction: true,
+        canEditOwnTransaction: true,
+        canEditAllTransactions: true,
+        canTransfer: true,
+        canManageAccountsAndBudget: true,
+        canManageMembers: true,
+        isElderFriendlyMode: false,
+      ),
+      const MemberRoleConfig(
+        id: 'role_fam_parent',
+        ledgerId: famId,
+        name: '家长',
+        description: '查看全账本与家庭资产，记录日常开销',
+        canViewAllTransactions: true,
+        canViewTotalAssets: true,
+        canCreateTransaction: true,
+        canEditOwnTransaction: true,
+        canEditAllTransactions: false,
+        canTransfer: true,
+        canManageAccountsAndBudget: false,
+        canManageMembers: false,
+        isElderFriendlyMode: false,
+      ),
+      const MemberRoleConfig(
+        id: 'role_fam_elder',
+        ledgerId: famId,
+        name: '长辈关怀',
+        description: '只读大字防误触视图，清晰查看家庭流水',
+        canViewAllTransactions: true,
+        canViewTotalAssets: true,
+        canCreateTransaction: false,
+        canEditOwnTransaction: false,
+        canEditAllTransactions: false,
+        canTransfer: false,
+        canManageAccountsAndBudget: false,
+        canManageMembers: false,
+        isElderFriendlyMode: true,
+      ),
+      const MemberRoleConfig(
+        id: 'role_fam_kid',
+        ledgerId: famId,
+        name: '零花钱受限',
+        description: '仅看与管理自己的零花钱账户及消费流水',
+        canViewAllTransactions: false,
+        canViewTotalAssets: false,
+        canCreateTransaction: true,
+        canEditOwnTransaction: true,
+        canEditAllTransactions: false,
+        canTransfer: false,
+        canManageAccountsAndBudget: false,
+        canManageMembers: false,
+        isElderFriendlyMode: false,
+      ),
+
+      // 2. 星辰科技财务账 Roles
+      const MemberRoleConfig(
+        id: 'role_com_boss',
+        ledgerId: comId,
+        name: '企业主',
+        description: '查看企业总资金与全部经营流水，掌控权限',
+        canViewAllTransactions: true,
+        canViewTotalAssets: true,
+        canCreateTransaction: true,
+        canEditOwnTransaction: true,
+        canEditAllTransactions: true,
+        canTransfer: true,
+        canManageAccountsAndBudget: true,
+        canManageMembers: true,
+        isElderFriendlyMode: false,
+      ),
+      const MemberRoleConfig(
+        id: 'role_com_cfo',
+        ledgerId: comId,
+        name: '财务主管',
+        description: '审核与修正全员账目、管理公司预算与账户',
+        canViewAllTransactions: true,
+        canViewTotalAssets: true,
+        canCreateTransaction: true,
+        canEditOwnTransaction: true,
+        canEditAllTransactions: true,
+        canTransfer: true,
+        canManageAccountsAndBudget: true,
+        canManageMembers: false,
+        isElderFriendlyMode: false,
+      ),
+      const MemberRoleConfig(
+        id: 'role_com_cashier',
+        ledgerId: comId,
+        name: '出纳专员',
+        description: '操作企业支付宝与备用金，不可篡改他人流水',
+        canViewAllTransactions: true,
+        canViewTotalAssets: true,
+        canCreateTransaction: true,
+        canEditOwnTransaction: true,
+        canEditAllTransactions: false,
+        canTransfer: true,
+        canManageAccountsAndBudget: false,
+        canManageMembers: false,
+        isElderFriendlyMode: false,
+      ),
+      const MemberRoleConfig(
+        id: 'role_com_staff',
+        ledgerId: comId,
+        name: '业务报销员',
+        description: '仅看个人提交的报销流水，企业总资产脱敏',
+        canViewAllTransactions: false,
+        canViewTotalAssets: false,
+        canCreateTransaction: true,
+        canEditOwnTransaction: true,
+        canEditAllTransactions: false,
+        canTransfer: false,
+        canManageAccountsAndBudget: false,
+        canManageMembers: false,
+        isElderFriendlyMode: false,
+      ),
+
+      // 3. 川西自驾集体公费 Roles
+      const MemberRoleConfig(
+        id: 'role_pool_owner',
+        ledgerId: poolId,
+        name: '活动发起人',
+        description: '统筹行程公费预算、账户与成员管理',
+        canViewAllTransactions: true,
+        canViewTotalAssets: true,
+        canCreateTransaction: true,
+        canEditOwnTransaction: true,
+        canEditAllTransactions: true,
+        canTransfer: true,
+        canManageAccountsAndBudget: true,
+        canManageMembers: true,
+        isElderFriendlyMode: false,
+      ),
+      const MemberRoleConfig(
+        id: 'role_pool_cashier',
+        ledgerId: poolId,
+        name: '公费出纳',
+        description: '管理公费专用微信与油费备用金，记录支出',
+        canViewAllTransactions: true,
+        canViewTotalAssets: true,
+        canCreateTransaction: true,
+        canEditOwnTransaction: true,
+        canEditAllTransactions: true,
+        canTransfer: true,
+        canManageAccountsAndBudget: false,
+        canManageMembers: false,
+        isElderFriendlyMode: false,
+      ),
+      const MemberRoleConfig(
+        id: 'role_pool_member',
+        ledgerId: poolId,
+        name: '同行成员',
+        description: '透明查看全部AA公费流水并记录自己垫付',
+        canViewAllTransactions: true,
+        canViewTotalAssets: true,
+        canCreateTransaction: true,
+        canEditOwnTransaction: true,
+        canEditAllTransactions: false,
+        canTransfer: false,
+        canManageAccountsAndBudget: false,
+        canManageMembers: false,
+        isElderFriendlyMode: false,
+      ),
+    ];
+
+    _accounts = <AccountModel>[
+      // Family Accounts
+      const AccountModel(
+        id: 'acc_fam_wechat',
+        ledgerId: famId,
+        name: '家庭共有微信',
+        subtitle: '日常买菜消费',
+        balance: 3820.50,
+        iconKey: 'wallet',
+        containerColorValue: 0xFFE2F4EA,
+        iconColorValue: 0xFF1B6E44,
+      ),
+      const AccountModel(
+        id: 'acc_fam_alipay',
+        ledgerId: famId,
+        name: '家庭支付宝',
+        subtitle: '水电与网购',
+        balance: 6410.00,
+        iconKey: 'smartphone',
+        containerColorValue: 0xFFDDF0FF,
+        iconColorValue: 0xFF00639B,
+      ),
+      const AccountModel(
+        id: 'acc_fam_cmb',
+        ledgerId: famId,
+        name: '招商家庭储蓄卡',
+        subtitle: '家庭备用金',
+        balance: 48600.00,
+        iconKey: 'landmark',
+        containerColorValue: 0xFFFFE5EE,
+        iconColorValue: 0xFF9C2955,
+      ),
+      const AccountModel(
+        id: 'acc_fam_pocket',
+        ledgerId: famId,
+        name: '弟弟零花钱账户',
+        subtitle: '每周定额零花',
+        balance: 360.00,
+        iconKey: 'piggyBank',
+        containerColorValue: 0xFFFFF0C7,
+        iconColorValue: 0xFF7A5600,
+      ),
+
+      // Company Accounts
+      const AccountModel(
+        id: 'acc_com_bank',
+        ledgerId: comId,
+        name: '对公基本户',
+        subtitle: '招商银行企业户',
+        balance: 428500.00,
+        iconKey: 'landmark',
+        containerColorValue: 0xFFE5ECFF,
+        iconColorValue: 0xFF284EA7,
+      ),
+      const AccountModel(
+        id: 'acc_com_alipay',
+        ledgerId: comId,
+        name: '企业支付宝',
+        subtitle: '云服务与采购',
+        balance: 35600.00,
+        iconKey: 'smartphone',
+        containerColorValue: 0xFFDDF0FF,
+        iconColorValue: 0xFF00639B,
+      ),
+      const AccountModel(
+        id: 'acc_com_petty',
+        ledgerId: comId,
+        name: '出纳备用金',
+        subtitle: '日常行政报销',
+        balance: 12400.00,
+        iconKey: 'wallet',
+        containerColorValue: 0xFFE2F4EA,
+        iconColorValue: 0xFF1B6E44,
+      ),
+      const AccountModel(
+        id: 'acc_com_reimburse',
+        ledgerId: comId,
+        name: '市场部报销卡',
+        subtitle: '差旅与客户招待',
+        balance: 5800.00,
+        iconKey: 'creditCard',
+        containerColorValue: 0xFFFFE7D9,
+        iconColorValue: 0xFF9E421B,
+      ),
+
+      // Group Pool Accounts
+      const AccountModel(
+        id: 'acc_pool_wechat',
+        ledgerId: poolId,
+        name: 'AA公费专用微信',
+        subtitle: '6人AA预存池',
+        balance: 9600.00,
+        iconKey: 'wallet',
+        containerColorValue: 0xFFE2F4EA,
+        iconColorValue: 0xFF1B6E44,
+      ),
+      const AccountModel(
+        id: 'acc_pool_gas',
+        ledgerId: poolId,
+        name: '油费路费备用金',
+        subtitle: '现金与ETC卡',
+        balance: 2800.00,
+        iconKey: 'car',
+        containerColorValue: 0xFFFFF0C7,
+        iconColorValue: 0xFF7A5600,
+      ),
+    ];
+
+    _members = <LedgerMember>[
+      // Family Members
+      const LedgerMember(
+        id: 'mem_mom',
+        ledgerId: famId,
+        nickname: '妈妈',
+        roleConfigId: 'role_fam_manager',
+        avatarColorValue: 0xFF3E6846,
+        allowedAccountIds: <String>[
+          'acc_fam_wechat',
+          'acc_fam_alipay',
+          'acc_fam_cmb',
+          'acc_fam_pocket',
+        ],
+      ),
+      const LedgerMember(
+        id: 'mem_dad',
+        ledgerId: famId,
+        nickname: '爸爸',
+        roleConfigId: 'role_fam_parent',
+        avatarColorValue: 0xFF00639B,
+        allowedAccountIds: <String>[
+          'acc_fam_wechat',
+          'acc_fam_alipay',
+          'acc_fam_cmb',
+        ],
+      ),
+      const LedgerMember(
+        id: 'mem_grandpa',
+        ledgerId: famId,
+        nickname: '爷爷',
+        roleConfigId: 'role_fam_elder',
+        avatarColorValue: 0xFF7A5600,
+        allowedAccountIds: <String>[
+          'acc_fam_wechat',
+          'acc_fam_cmb',
+        ],
+      ),
+      const LedgerMember(
+        id: 'mem_kid',
+        ledgerId: famId,
+        nickname: '弟弟',
+        roleConfigId: 'role_fam_kid',
+        avatarColorValue: 0xFF9C2955,
+        allowedAccountIds: <String>['acc_fam_pocket'],
+      ),
+
+      // Company Members
+      const LedgerMember(
+        id: 'mem_boss',
+        ledgerId: comId,
+        nickname: '张总',
+        roleConfigId: 'role_com_boss',
+        avatarColorValue: 0xFF284EA7,
+        allowedAccountIds: <String>[
+          'acc_com_bank',
+          'acc_com_alipay',
+          'acc_com_petty',
+          'acc_com_reimburse',
+        ],
+      ),
+      const LedgerMember(
+        id: 'mem_cfo',
+        ledgerId: comId,
+        nickname: '李会计',
+        roleConfigId: 'role_com_cfo',
+        avatarColorValue: 0xFF5D3A9B,
+        allowedAccountIds: <String>[
+          'acc_com_bank',
+          'acc_com_alipay',
+          'acc_com_petty',
+          'acc_com_reimburse',
+        ],
+      ),
+      const LedgerMember(
+        id: 'mem_cashier',
+        ledgerId: comId,
+        nickname: '小王',
+        roleConfigId: 'role_com_cashier',
+        avatarColorValue: 0xFF1B6E44,
+        allowedAccountIds: <String>[
+          'acc_com_alipay',
+          'acc_com_petty',
+        ],
+      ),
+      const LedgerMember(
+        id: 'mem_staff',
+        ledgerId: comId,
+        nickname: '陈敏',
+        roleConfigId: 'role_com_staff',
+        avatarColorValue: 0xFF9E421B,
+        allowedAccountIds: <String>['acc_com_reimburse'],
+      ),
+
+      // Group Pool Members
+      const LedgerMember(
+        id: 'mem_pool_owner',
+        ledgerId: poolId,
+        nickname: '阿凯',
+        roleConfigId: 'role_pool_owner',
+        avatarColorValue: 0xFF9E421B,
+        allowedAccountIds: <String>['acc_pool_wechat', 'acc_pool_gas'],
+      ),
+      const LedgerMember(
+        id: 'mem_pool_cashier',
+        ledgerId: poolId,
+        nickname: '林琳',
+        roleConfigId: 'role_pool_cashier',
+        avatarColorValue: 0xFF1B6E44,
+        allowedAccountIds: <String>['acc_pool_wechat', 'acc_pool_gas'],
+      ),
+      const LedgerMember(
+        id: 'mem_pool_member',
+        ledgerId: poolId,
+        nickname: '大宇',
+        roleConfigId: 'role_pool_member',
+        avatarColorValue: 0xFF00639B,
+        allowedAccountIds: <String>['acc_pool_gas'],
+      ),
+    ];
+
+    _categories = <CategoryModel>[
+      ..._buildDefaultCategoriesForSpace(famId),
+      ..._buildDefaultCategoriesForSpace(comId),
+      ..._buildDefaultCategoriesForSpace(poolId),
+    ];
+
+    _transactions = <TransactionModel>[
+      // Family Transactions
+      TransactionModel(
+        id: 'tx_fam_1',
+        ledgerId: famId,
+        title: '盒马鲜生买菜与水果',
+        amount: 168.50,
+        type: TransactionType.expense,
+        categoryId: '${famId}_cat_food',
+        accountId: 'acc_fam_wechat',
+        dateTime: DateTime(y, m, d, 9, 20),
+        creatorId: 'mem_mom',
+        creatorName: '妈妈',
+        creatorRoleName: '家庭总管',
+        creatorAvatarColorValue: 0xFF3E6846,
+      ),
+      TransactionModel(
+        id: 'tx_fam_2',
+        ledgerId: famId,
+        title: '加油与高速通行费',
+        amount: 320.00,
+        type: TransactionType.expense,
+        categoryId: '${famId}_cat_transport',
+        accountId: 'acc_fam_alipay',
+        dateTime: DateTime(y, m, d, 11, 15),
+        creatorId: 'mem_dad',
+        creatorName: '爸爸',
+        creatorRoleName: '家长',
+        creatorAvatarColorValue: 0xFF00639B,
+      ),
+      TransactionModel(
+        id: 'tx_fam_3',
+        ledgerId: famId,
+        title: '校园周边文具与冰沙',
+        amount: 24.00,
+        type: TransactionType.expense,
+        categoryId: '${famId}_cat_shopping',
+        accountId: 'acc_fam_pocket',
+        dateTime: DateTime(y, m, d, 12, 40),
+        creatorId: 'mem_kid',
+        creatorName: '弟弟',
+        creatorRoleName: '零花钱受限',
+        creatorAvatarColorValue: 0xFF9C2955,
+      ),
+      TransactionModel(
+        id: 'tx_fam_4',
+        ledgerId: famId,
+        title: '本月家庭物业与水电费',
+        amount: 428.00,
+        type: TransactionType.expense,
+        categoryId: '${famId}_cat_home',
+        accountId: 'acc_fam_alipay',
+        dateTime: DateTime(y, m, d > 1 ? d - 1 : 1, 18, 30),
+        creatorId: 'mem_mom',
+        creatorName: '妈妈',
+        creatorRoleName: '家庭总管',
+        creatorAvatarColorValue: 0xFF3E6846,
+      ),
+      TransactionModel(
+        id: 'tx_fam_5',
+        ledgerId: famId,
+        title: '家庭月度生活费入账',
+        amount: 15000.00,
+        type: TransactionType.income,
+        categoryId: '${famId}_cat_salary',
+        accountId: 'acc_fam_cmb',
+        dateTime: DateTime(y, m, d > 2 ? d - 2 : 1, 10, 0),
+        creatorId: 'mem_dad',
+        creatorName: '爸爸',
+        creatorRoleName: '家长',
+        creatorAvatarColorValue: 0xFF00639B,
+      ),
+
+      // Company Transactions
+      TransactionModel(
+        id: 'tx_com_1',
+        ledgerId: comId,
+        title: '阿里云服务器集群月度续费',
+        amount: 4860.00,
+        type: TransactionType.expense,
+        categoryId: '${comId}_cat_office',
+        accountId: 'acc_com_alipay',
+        dateTime: DateTime(y, m, d, 10, 15),
+        creatorId: 'mem_cashier',
+        creatorName: '小王',
+        creatorRoleName: '出纳专员',
+        creatorAvatarColorValue: 0xFF1B6E44,
+      ),
+      TransactionModel(
+        id: 'tx_com_2',
+        ledgerId: comId,
+        title: '客户商务午宴招待',
+        amount: 1280.00,
+        type: TransactionType.expense,
+        categoryId: '${comId}_cat_food',
+        accountId: 'acc_com_reimburse',
+        dateTime: DateTime(y, m, d, 13, 30),
+        creatorId: 'mem_staff',
+        creatorName: '陈敏',
+        creatorRoleName: '业务报销员',
+        creatorAvatarColorValue: 0xFF9E421B,
+      ),
+      TransactionModel(
+        id: 'tx_com_3',
+        ledgerId: comId,
+        title: 'SaaS 客户年度订阅回款',
+        amount: 68000.00,
+        type: TransactionType.income,
+        categoryId: '${comId}_cat_invest',
+        accountId: 'acc_com_bank',
+        dateTime: DateTime(y, m, d > 1 ? d - 1 : 1, 16, 0),
+        creatorId: 'mem_cfo',
+        creatorName: '李会计',
+        creatorRoleName: '财务主管',
+        creatorAvatarColorValue: 0xFF5D3A9B,
+      ),
+
+      // Group Pool Transactions
+      TransactionModel(
+        id: 'tx_pool_1',
+        ledgerId: poolId,
+        title: '新都桥精品民宿 3 间夜',
+        amount: 1680.00,
+        type: TransactionType.expense,
+        categoryId: '${poolId}_cat_home',
+        accountId: 'acc_pool_wechat',
+        dateTime: DateTime(y, m, d, 14, 20),
+        creatorId: 'mem_pool_cashier',
+        creatorName: '林琳',
+        creatorRoleName: '公费出纳',
+        creatorAvatarColorValue: 0xFF1B6E44,
+      ),
+      TransactionModel(
+        id: 'tx_pool_2',
+        ledgerId: poolId,
+        title: '雅康高速加油站加满 95#',
+        amount: 460.00,
+        type: TransactionType.expense,
+        categoryId: '${poolId}_cat_transport',
+        accountId: 'acc_pool_gas',
+        dateTime: DateTime(y, m, d, 9, 45),
+        creatorId: 'mem_pool_member',
+        creatorName: '大宇',
+        creatorRoleName: '同行成员',
+        creatorAvatarColorValue: 0xFF00639B,
+      ),
+    ];
+
+    _activeSpaceId = famId;
+    _activeMemberId = 'mem_mom';
+    _invalidateMemoCache();
+  }
+
+  @override
+  void dispose() {
+    seedColorNotifier.dispose();
+    themeModeNotifier.dispose();
+    wallpaperPathNotifier.dispose();
+    wallpaperOpacityNotifier.dispose();
+    isLoadingNotifier.dispose();
+    super.dispose();
   }
 }

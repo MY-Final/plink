@@ -107,56 +107,116 @@ class TransactionGroupCard extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 12),
               Row(
                 children: [
-                  Expanded(
-                    child: FilledButton.tonalIcon(
-                      onPressed: () {
-                        Navigator.of(sheetContext).pop();
-                        onEditTransaction(transaction);
-                      },
-                      style: FilledButton.styleFrom(
-                        backgroundColor: colorScheme.secondaryContainer,
-                        foregroundColor: colorScheme.onSecondaryContainer,
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                      ),
-                      icon: const Icon(LucideIcons.pencil, size: 17),
-                      label: const Text(
-                        '编辑账单',
-                        style: TextStyle(fontWeight: FontWeight.w500),
-                      ),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: transaction.creatorAvatarColor.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton.tonalIcon(
-                      onPressed: () {
-                        Navigator.of(sheetContext).pop();
-                        onDeleteTransaction(transaction);
-                      },
-                      style: FilledButton.styleFrom(
-                        backgroundColor: colorScheme.errorContainer,
-                        foregroundColor: colorScheme.onErrorContainer,
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
                       ),
-                      icon: const Icon(LucideIcons.trash2, size: 17),
-                      label: const Text(
-                        '删除这笔账单',
-                        style: TextStyle(fontWeight: FontWeight.w500),
+                      child: Text(
+                        '记录人：${transaction.creatorBadgeLabel}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: colorScheme.onSurface,
+                        ),
                       ),
                     ),
                   ),
                 ],
               ),
+              const SizedBox(height: 16),
+              if (controller.canEditTransaction(transaction))
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: () {
+                          Navigator.of(sheetContext).pop();
+                          onEditTransaction(transaction);
+                        },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: colorScheme.secondaryContainer,
+                          foregroundColor: colorScheme.onSecondaryContainer,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        icon: const Icon(LucideIcons.pencil, size: 17),
+                        label: const Text(
+                          '编辑账单',
+                          style: TextStyle(fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: () {
+                          Navigator.of(sheetContext).pop();
+                          onDeleteTransaction(transaction);
+                        },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: colorScheme.errorContainer,
+                          foregroundColor: colorScheme.onErrorContainer,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        icon: const Icon(LucideIcons.trash2, size: 17),
+                        label: const Text(
+                          '删除这笔账单',
+                          style: TextStyle(fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                    ),
+                  ],
+                )
+              else
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colorScheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          LucideIcons.shieldCheck,
+                          size: 16,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            controller.activeRole.isElderFriendlyMode
+                                ? '长辈关怀只读模式：防误触已隐藏编辑与删除'
+                                : '当前角色「${controller.activeRole.name}」无权修改或删除该笔流水',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
             ],
           ),
         );
@@ -167,10 +227,7 @@ class TransactionGroupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final dateLabel = LedgerFormatters.formatGroupDate(
-      group.date,
-      controller.now,
-    );
+    final dateLabel = group.label;
     final netPrefix = group.netAmount > 0 ? '+' : '';
     final netText = controller.privacyMode
         ? '¥****'

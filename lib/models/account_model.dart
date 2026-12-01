@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'category_model.dart';
 
-/// Represents a user payment/asset account such as WeChat Wallet, Alipay, or a bank card.
+/// Represents a payment/asset account strictly bound to a LedgerSpace.
 class AccountModel {
   const AccountModel({
     required this.id,
+    required this.ledgerId,
     required this.name,
     required this.subtitle,
     required this.balance,
@@ -14,6 +15,7 @@ class AccountModel {
   });
 
   final String id;
+  final String ledgerId;
   final String name;
   final String subtitle;
   final double balance;
@@ -27,6 +29,7 @@ class AccountModel {
 
   AccountModel copyWith({
     String? id,
+    String? ledgerId,
     String? name,
     String? subtitle,
     double? balance,
@@ -36,6 +39,7 @@ class AccountModel {
   }) {
     return AccountModel(
       id: id ?? this.id,
+      ledgerId: ledgerId ?? this.ledgerId,
       name: name ?? this.name,
       subtitle: subtitle ?? this.subtitle,
       balance: balance ?? this.balance,
@@ -47,6 +51,7 @@ class AccountModel {
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
+        'ledgerId': ledgerId,
         'name': name,
         'subtitle': subtitle,
         'balance': balance,
@@ -58,6 +63,7 @@ class AccountModel {
   factory AccountModel.fromJson(Map<String, dynamic> json) {
     return AccountModel(
       id: json['id'] as String,
+      ledgerId: json['ledgerId'] as String? ?? 'space_family',
       name: json['name'] as String,
       subtitle: json['subtitle'] as String? ?? '',
       balance: (json['balance'] as num).toDouble(),

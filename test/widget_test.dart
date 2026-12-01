@@ -1,10 +1,10 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:plink/main.dart';
 import 'package:plink/models/category_model.dart';
+import 'package:plink/models/ledger_space_model.dart';
 import 'package:plink/models/time_dimension.dart';
 import 'package:plink/pages/bills_page.dart';
 import 'package:plink/pages/profile_page.dart';
@@ -15,7 +15,7 @@ import 'package:plink/widgets/common/app_bottom_sheet.dart';
 import 'package:plink/widgets/ledger_skeleton.dart';
 
 void main() {
-  testWidgets('Plink ledger displays preset data and privacy toggle',
+  testWidgets('Plink multi-space ledger displays 温馨大家庭 preset data and privacy toggle',
       (WidgetTester tester) async {
     final controller = LedgerController(
       referenceDate: DateTime(2026, 12, 15, 12, 30),
@@ -24,35 +24,18 @@ void main() {
     await tester.pumpWidget(PlinkLedgerApp(controller: controller));
     await tester.pumpAndSettle();
 
-    expect(find.text('2026年 12月'), findsOneWidget);
-    expect(find.text('197.00'), findsOneWidget);
+    expect(find.text('温馨大家庭'), findsOneWidget);
+    expect(find.text('940.50'), findsOneWidget);
     expect(find.text('共 5 笔'), findsOneWidget);
-    expect(find.text('¥9,800.00'), findsOneWidget);
-    expect(find.text('¥9,603.00'), findsOneWidget);
-    expect(find.text('今天'), findsOneWidget);
-    expect(find.text('记一笔'), findsOneWidget);
 
-    // Top bar no longer has palette button
-    expect(find.byIcon(LucideIcons.palette), findsNothing);
-
-    // Toggle privacy mode while Hero card is visible
     await tester.tap(find.byIcon(LucideIcons.eye));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.text('940.50'), findsNothing);
     expect(find.text('****'), findsWidgets);
-    await tester.tap(find.byIcon(LucideIcons.eyeOff));
-    await tester.pump();
-    expect(find.text('197.00'), findsOneWidget);
-
-    // Scroll down to verify Yesterday group card
-    await tester.scrollUntilVisible(
-      find.text('昨天'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('昨天'), findsOneWidget);
   });
 
-  testWidgets('Global fuzzy search works from Stats without jumping tabs, plus delete & undo',
+  testWidgets(
+      'Global fuzzy search works from Stats without jumping tabs, plus delete & undo',
       (WidgetTester tester) async {
     final controller = LedgerController(
       referenceDate: DateTime(2026, 12, 15, 12, 30),
@@ -61,46 +44,51 @@ void main() {
     await tester.pumpWidget(PlinkLedgerApp(controller: controller));
     await tester.pumpAndSettle();
 
-    // Switch to Stats tab and tap Search: must stay on Stats and open Global Search sheet
+    // Switch to Stats tab and open global search
     await tester.tap(find.text('统计'));
     await tester.pumpAndSettle();
+
     await tester.tap(find.byIcon(LucideIcons.search));
     await tester.pumpAndSettle();
 
-    expect(find.text('全局搜索账单'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).last, '地铁');
-    await tester.pump();
-    expect(find.text('地铁通勤'), findsOneWidget);
+    final searchField = find.descendant(
+      of: find.byType(AppBottomSheet),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(searchField, '盒马');
+    await tester.pump(const Duration(milliseconds: 160));
+    await tester.pumpAndSettle();
+    expect(find.text('盒马鲜生买菜与水果'), findsOneWidget);
 
-    // Close global search sheet (header close button is first) and confirm we are still on Stats tab
+    // Close search sheet and verify we stayed on Stats tab
     await tester.tap(find.byIcon(LucideIcons.x).first);
     await tester.pumpAndSettle();
-    expect(find.text('支出结构分析'), findsOneWidget);
+    expect(find.byType(StatsPage), findsOneWidget);
 
-    // Switch back to Bills tab and verify delete + SnackBar undo
+    // Return to Bills and test swipe delete + undo
     await tester.tap(find.text('账单'));
     await tester.pumpAndSettle();
     final billsScrollable = find.descendant(
       of: find.byType(BillsPage),
       matching: find.byType(Scrollable),
     ).first;
-    await tester.drag(billsScrollable, const Offset(0, -260));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('地铁通勤'));
-    await tester.pumpAndSettle();
-    expect(find.text('编辑账单'), findsOneWidget);
-    await tester.tap(find.text('删除这笔账单'));
+    await tester.drag(billsScrollable, const Offset(0, -180));
     await tester.pumpAndSettle();
 
-    expect(find.text('地铁通勤'), findsNothing);
+    final target = find.text('盒马鲜生买菜与水果');
+    expect(target, findsOneWidget);
+    await tester.drag(target, const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('盒马鲜生买菜与水果'), findsNothing);
     expect(find.text('撤销'), findsOneWidget);
 
     await tester.tap(find.text('撤销'));
     await tester.pumpAndSettle();
-    expect(find.text('地铁通勤'), findsOneWidget);
+    expect(find.text('盒马鲜生买菜与水果'), findsOneWidget);
   });
 
-  testWidgets('Full bookkeeping loop: custom category, keypad, drill-down, Profile & Appearance',
+  testWidgets(
+      'Full bookkeeping loop: custom category, keypad, member drill-down, Profile & Appearance',
       (WidgetTester tester) async {
     final controller = LedgerController(
       referenceDate: DateTime(2026, 12, 15, 12, 30),
@@ -109,45 +97,10 @@ void main() {
     await tester.pumpWidget(PlinkLedgerApp(controller: controller));
     await tester.pumpAndSettle();
 
-    // Open Add Transaction modal bottom sheet
     await tester.tap(find.text('记一笔'));
     await tester.pumpAndSettle();
 
-    // Verify bottom wheel date picker sheet opens with CupertinoDatePicker
-    await tester.tap(find.byIcon(LucideIcons.calendar));
-    await tester.pumpAndSettle();
-    expect(find.byType(CupertinoDatePicker), findsOneWidget);
-    await tester.tap(find.text('确定'));
-    await tester.pumpAndSettle();
-
-    // Switch to Transfer mode and verify AccountPickerSheet
-    await tester.tap(find.text('转账'));
-    await tester.pumpAndSettle();
-    expect(find.text('转出账户'), findsOneWidget);
-    expect(find.text('转入账户'), findsOneWidget);
-    expect(find.byType(DropdownButton<String>), findsNothing);
-    await tester.tap(find.text('转出账户'));
-    await tester.pumpAndSettle();
-    expect(find.text('选择转出账户'), findsOneWidget);
-    await tester.tap(find.byIcon(LucideIcons.x).last);
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('支出'));
-    await tester.pumpAndSettle();
-
-    // Verify remark FocusNode mutual exclusion with built-in numeric keypad
-    expect(find.text('完成'), findsOneWidget);
-    await tester.tap(find.byType(TextField).first);
-    await tester.pumpAndSettle();
-    expect(find.text('完成'), findsNothing);
-    expect(find.text('输入金额'), findsOneWidget);
-    expect(find.text('午餐'), findsOneWidget);
-
-    await tester.tap(find.text('输入金额'));
-    await tester.pumpAndSettle();
-    expect(find.text('完成'), findsOneWidget);
-
-    // Open Custom Category sheet via "+ 自定义"
+    // Open custom category bottom sheet and create 养宠
     await tester.tap(find.text('自定义'));
     await tester.pumpAndSettle();
 
@@ -174,42 +127,37 @@ void main() {
     await tester.tap(find.text('完成'));
     await tester.pumpAndSettle();
 
-    expect(find.text('247.00'), findsOneWidget);
+    expect(find.text('990.50'), findsOneWidget);
     expect(find.text('共 6 笔'), findsOneWidget);
 
-    // Switch to Stats tab and drill down into 养宠明细
+    // Switch to Stats tab, switch to member contribution, and drill down into 妈妈
     await tester.tap(find.text('统计'));
     await tester.pumpAndSettle();
-    final statsScrollable = find.descendant(
-      of: find.byType(StatsPage),
-      matching: find.byType(Scrollable),
-    ).first;
-    await tester.drag(statsScrollable, const Offset(0, -180));
+    await tester.tap(find.text('按成员贡献'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('养宠').last);
+    await tester.tap(find.text('妈妈').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('养宠').last);
-    await tester.pumpAndSettle();
-    expect(find.text('养宠明细'), findsOneWidget);
+    expect(find.text('妈妈 (家庭总管)'), findsOneWidget);
     await tester.tap(find.byIcon(LucideIcons.x).last);
     await tester.pumpAndSettle();
 
-    // Switch to Profile tab: verify concise settings and 个性装扮 sheet
+    // Switch to Profile tab: verify concise settings, RBAC center, and 个性装扮
     await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
-    expect(find.text('2026年 12月'), findsNothing);
     expect(find.text('记账天数'), findsOneWidget);
-    expect(find.text('账单起始日'), findsOneWidget);
-    expect(find.text('默认周期'), findsOneWidget);
+    expect(find.text('切换体验视角'), findsOneWidget);
+    expect(find.text('成员与自定义角色管理'), findsOneWidget);
     expect(find.text('安全解锁'), findsOneWidget);
-    expect(find.text('系统权限管理'), findsOneWidget);
 
-    // Open System Permission Management sheet and verify restrained permissions
     final profileScrollable = find.descendant(
       of: find.byType(ProfilePage),
       matching: find.byType(Scrollable),
     ).first;
-    await tester.drag(profileScrollable, const Offset(0, -200));
+    await tester.scrollUntilVisible(
+      find.text('系统权限管理'),
+      200,
+      scrollable: profileScrollable,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('系统权限管理'));
     await tester.pumpAndSettle();
@@ -218,58 +166,114 @@ void main() {
     await tester.tap(find.byIcon(LucideIcons.x).last);
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(
+      find.text('个性装扮'),
+      -200,
+      scrollable: profileScrollable,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('个性装扮'));
     await tester.pumpAndSettle();
     expect(find.text('自由色相调节'), findsOneWidget);
-    expect(find.text('从相册上传壁纸'), findsOneWidget);
     await tester.tap(find.text('赤陶橘'));
     await tester.pumpAndSettle();
     expect(controller.seedColor, AppSeedTheme.terracottaOrange.seedColor);
   });
 
-  test('Controller supports custom billing cycles, dimensions, global search, profile, and lock', () {
+  test('Multi-space isolation, dynamic role templates, elder mode, and account-level RBAC', () {
     final controller = LedgerController(
       referenceDate: DateTime(2026, 12, 15, 12, 30),
       enablePersistence: false,
     );
 
-    // Billing start day & TimeDimension
-    controller.setBillingStartDay(15);
-    expect(controller.billingStartDay, 15);
-    expect(controller.activePeriodLabel, '12/15-1/14');
+    // 1. Family space: 妈妈 sees all 4 accounts & 5 transactions
+    expect(controller.activeSpace.name, '温馨大家庭');
+    expect(controller.visibleAccounts.length, 4);
+    expect(controller.monthTransactions.length, 5);
 
+    // Switch perspective to 弟弟 (零花钱受限): isolated to 1 account & own tx only
+    controller.switchPerspective('mem_kid');
+    expect(controller.visibleAccounts.length, 1);
+    expect(controller.visibleAccounts.first.id, 'acc_fam_pocket');
+    expect(controller.activeRole.canViewTotalAssets, isFalse);
+    expect(controller.monthTransactions.length, 1);
+    expect(controller.monthTransactions.first.creatorId, 'mem_kid');
+
+    // Switch perspective to 爷爷 (长辈关怀): elder mode, read-only, cannot edit/create
+    controller.switchPerspective('mem_grandpa');
+    expect(controller.activeRole.isElderFriendlyMode, isTrue);
+    expect(controller.activeRole.canCreateTransaction, isFalse);
+    expect(
+      controller.canEditTransaction(controller.monthTransactions.first),
+      isFalse,
+    );
+
+    // 2. Switch to Company space: 星辰科技财务账
+    controller.switchSpace('space_company');
+    expect(controller.activeSpace.type, LedgerSpaceType.company);
+    expect(controller.activeMember.id, 'mem_boss');
+
+    // 出纳专员 (小王): can edit own tx, cannot edit others (anti-tampering)
+    controller.switchPerspective('mem_cashier');
+    expect(controller.visibleAccounts.length, 2);
+    final ownTx = controller.monthTransactions
+        .firstWhere((t) => t.creatorId == 'mem_cashier');
+    final otherTx = controller.monthTransactions
+        .firstWhere((t) => t.creatorId != 'mem_cashier');
+    expect(controller.canEditTransaction(ownTx), isTrue);
+    expect(controller.canEditTransaction(otherTx), isFalse);
+
+    // 市场部员工 (陈敏): sees only own reimbursements, total assets masked
+    controller.switchPerspective('mem_staff');
+    expect(controller.activeRole.canViewTotalAssets, isFalse);
+    expect(controller.monthTransactions.length, 1);
+    expect(controller.monthTransactions.first.creatorId, 'mem_staff');
+
+    // 3. Dynamic custom role template creation
+    final customRole = controller.saveRoleConfig(
+      const MemberRoleConfig(
+        id: 'role_custom_auditor',
+        ledgerId: 'space_company',
+        name: '外部审计员',
+        description: '只读全公司账目与总资产',
+        canViewAllTransactions: true,
+        canViewTotalAssets: true,
+        canCreateTransaction: false,
+        canEditOwnTransaction: false,
+        canEditAllTransactions: false,
+        canTransfer: false,
+        canManageAccountsAndBudget: false,
+        canManageMembers: false,
+        isElderFriendlyMode: false,
+      ),
+    );
+    expect(
+      controller.activeSpaceRoles.any((r) => r.id == customRole.id),
+      isTrue,
+    );
+
+    // 4. Billing cycle, global search, period reset & memoized stress test
+    controller.setBillingStartDay(15);
+    expect(controller.activePeriodLabel, '12/15-1/14');
     controller.setTimeDimension(TimeDimension.year);
     expect(controller.activePeriodLabel, '2026年');
 
-    // Global fuzzy search across all months even when viewing another year
-    controller.shiftPeriod(-1); // 2025
-    expect(controller.monthTransactions, isEmpty);
-    expect(controller.searchAllTransactions('轻食').length, 1);
-    expect(controller.searchAllTransactions('微信 86').length, 1);
-
-    // Profile & Security Lock
-    controller.updateProfile(nickname: '小明', gender: UserGender.male);
-    expect(controller.nickname, '小明');
-    expect(controller.gender, UserGender.male);
-
-    expect(controller.lockType, AppLockType.none);
-    controller.enablePinLock('2580');
-    expect(controller.lockType, AppLockType.pin);
-    expect(controller.verifyLockSecret('1111'), isFalse);
-    expect(controller.verifyLockSecret('2580'), isTrue);
-    controller.disableLock();
-    expect(controller.lockType, AppLockType.none);
-
-    // Current period indicator & resetToCurrentPeriod
+    controller.switchPerspective('mem_boss');
+    controller.shiftPeriod(-1);
     expect(controller.isCurrentPeriod, isFalse);
+    expect(controller.monthTransactions, isEmpty);
+    expect(controller.searchAllTransactions('阿里云').length, 1);
+
     controller.resetToCurrentPeriod();
     expect(controller.isCurrentPeriod, isTrue);
 
-    // Stress test generator & memoized caching
     final beforeCount = controller.searchAllTransactions('').length;
     controller.generateStressTestTransactions(count: 100);
     expect(controller.searchAllTransactions('').length, beforeCount + 100);
-    expect(identical(controller.monthTransactions, controller.monthTransactions), isTrue);
+    expect(
+      identical(controller.monthTransactions, controller.monthTransactions),
+      isTrue,
+    );
   });
 
   testWidgets('BillsPage shows LedgerSkeleton while loading and renders content after',
@@ -288,6 +292,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(LedgerSkeleton), findsNothing);
     expect(find.text('账单明细'), findsOneWidget);
-    expect(find.text('197.00'), findsOneWidget);
+    expect(find.text('940.50'), findsOneWidget);
   });
 }

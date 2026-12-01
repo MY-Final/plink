@@ -41,18 +41,27 @@ class TransactionTile extends StatelessWidget {
         ? '****'
         : '$sign${LedgerFormatters.formatAmount(transaction.amount)}';
 
+    final isElder = controller.activeRole.isElderFriendlyMode;
+    final canDelete =
+        onDelete != null && controller.canDeleteTransaction(transaction);
+    final canRepeat =
+        onRepeat != null && !isElder && controller.activeRole.canCreateTransaction;
+
     final timePart = showFullDate
         ? '${LedgerFormatters.formatGroupDate(transaction.dateTime, controller.now)} ${LedgerFormatters.formatTime(transaction.dateTime)}'
         : LedgerFormatters.formatTime(transaction.dateTime);
     final subtitleText = isTransfer && toAccount != null
-        ? '${account.name} → ${toAccount.name} · $timePart'
-        : '${category.name} · $timePart';
+        ? '${account.name} → ${toAccount.name} · $timePart · ${transaction.creatorBadgeLabel}'
+        : '${category.name} · $timePart · ${transaction.creatorBadgeLabel}';
     final accountTag = isTransfer ? '账户转账' : account.name;
 
     final row = InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        padding: EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: isElder ? 17 : 14,
+        ),
         child: Row(
           children: [
             DecoratedBox(
@@ -61,11 +70,11 @@ class TransactionTile extends StatelessWidget {
                 borderRadius: BorderRadius.circular(14),
               ),
               child: SizedBox(
-                width: 44,
-                height: 44,
+                width: isElder ? 48 : 44,
+                height: isElder ? 48 : 44,
                 child: Icon(
                   category.icon,
-                  size: 20,
+                  size: isElder ? 22 : 20,
                   color: category.iconColor,
                 ),
               ),
@@ -80,21 +89,35 @@ class TransactionTile extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 15.5,
+                      fontSize: isElder ? 17 : 15.5,
                       fontWeight: FontWeight.w500,
                       color: colorScheme.onSurface,
                     ),
                   ),
                   const SizedBox(height: 3),
-                  Text(
-                    subtitleText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w400,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
+                  Row(
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: transaction.creatorAvatarColor,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const SizedBox(width: 6, height: 6),
+                      ),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          subtitleText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: isElder ? 13.5 : 12.5,
+                            fontWeight: FontWeight.w400,
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -106,7 +129,7 @@ class TransactionTile extends StatelessWidget {
                 Text(
                   amountText,
                   style: TextStyle(
-                    fontSize: 16,
+                    fontSize: isElder ? 18 : 16,
                     fontWeight: FontWeight.w500,
                     color: isIncome
                         ? const Color(0xFF146C2E)
@@ -119,7 +142,7 @@ class TransactionTile extends StatelessWidget {
                 Text(
                   accountTag,
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: isElder ? 12.5 : 11.5,
                     fontWeight: FontWeight.w400,
                     color: colorScheme.onSurfaceVariant,
                   ),
@@ -131,11 +154,11 @@ class TransactionTile extends StatelessWidget {
       ),
     );
 
-    if (onDelete == null && onRepeat == null) return row;
+    if (!canDelete && !canRepeat) return row;
 
-    final direction = (onDelete != null && onRepeat != null)
+    final direction = (canDelete && canRepeat)
         ? DismissDirection.horizontal
-        : onRepeat != null
+        : canRepeat
             ? DismissDirection.startToEnd
             : DismissDirection.endToStart;
 
@@ -204,11 +227,11 @@ class TransactionTile extends StatelessWidget {
           onRepeat?.call();
           return false;
         }
-        return onDelete != null;
+        return canDelete;
       },
       onDismissed: (_) => onDelete?.call(),
-      background: onRepeat != null ? repeatBg : deleteBg,
-      secondaryBackground: (onRepeat != null && onDelete != null) ? deleteBg : null,
+      background: canRepeat ? repeatBg : deleteBg,
+      secondaryBackground: (canRepeat && canDelete) ? deleteBg : null,
       child: row,
     );
   }

@@ -12,7 +12,10 @@ import '../widgets/common/m3_segmented_switch.dart';
 import '../widgets/common/transaction_tile.dart';
 import '../widgets/ledger_skeleton.dart';
 
-/// Statistics tab with interactive Expense/Income Donut chart and drill-down category detail sheets.
+enum _StatsDimension { category, member }
+
+/// Statistics tab with interactive Expense/Income Donut chart, Member contribution analysis,
+/// and drill-down category/member detail sheets.
 class StatsPage extends StatefulWidget {
   const StatsPage({
     super.key,
@@ -33,6 +36,8 @@ class _StatsPageState extends State<StatsPage>
     with AutomaticKeepAliveClientMixin {
   final ValueNotifier<TransactionType> _activeType =
       ValueNotifier<TransactionType>(TransactionType.expense);
+  final ValueNotifier<_StatsDimension> _dimension =
+      ValueNotifier<_StatsDimension>(_StatsDimension.category);
   final ValueNotifier<String?> _selectedCategoryId =
       ValueNotifier<String?>(null);
 
@@ -42,6 +47,7 @@ class _StatsPageState extends State<StatsPage>
   @override
   void dispose() {
     _activeType.dispose();
+    _dimension.dispose();
     _selectedCategoryId.dispose();
     super.dispose();
   }
@@ -179,6 +185,132 @@ class _StatsPageState extends State<StatsPage>
     );
   }
 
+  Future<void> _openMemberDetailSheet(MemberStatItem item) async {
+    final type = _activeType.value;
+    await showAppBottomSheet<void>(
+      context: context,
+      title: '${item.creatorName} (${item.roleName})',
+      leading: Padding(
+        padding: const EdgeInsets.only(right: 10),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: item.avatarColor.withValues(alpha: 0.16),
+            shape: BoxShape.circle,
+          ),
+          child: SizedBox(
+            width: 32,
+            height: 32,
+            child: Center(
+              child: Text(
+                item.creatorName.characters.first,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: item.avatarColor,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      trailing: IconButton(
+        onPressed: () => Navigator.of(context).pop(),
+        icon: const Icon(LucideIcons.x, size: 20),
+      ),
+      wrapInScrollView: false,
+      maxHeightFactor: 0.72,
+      builder: (sheetContext) {
+        final colorScheme = Theme.of(sheetContext).colorScheme;
+        return ListenableBuilder(
+          listenable: widget.controller,
+          builder: (context, _) {
+            final entries = widget.controller.monthTransactions
+                .where(
+                  (tx) => tx.type == type && tx.creatorId == item.creatorId,
+                )
+                .toList(growable: false);
+            final sum = entries.fold(0.0, (acc, tx) => acc + tx.amount);
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                  child: Row(
+                    children: [
+                      Text(
+                        '${widget.controller.activePeriodLabel} · 共 ${entries.length} 笔',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        widget.controller.privacyMode
+                            ? '¥****'
+                            : LedgerFormatters.formatCurrency(sum),
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                          color: colorScheme.primary,
+                        ).merge(AppTheme.tabularStyle),
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(
+                  height: 1,
+                  color: colorScheme.outlineVariant.withValues(alpha: 0.4),
+                ),
+                if (entries.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 32),
+                    child: Text(
+                      '暂无记录',
+                      style: TextStyle(color: colorScheme.onSurfaceVariant),
+                    ),
+                  )
+                else
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      itemCount: entries.length,
+                      separatorBuilder: (_, _) => Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: Divider(
+                          height: 1,
+                          thickness: 0.6,
+                          color: colorScheme.outlineVariant
+                              .withValues(alpha: 0.35),
+                        ),
+                      ),
+                      itemBuilder: (context, index) {
+                        final tx = entries[index];
+                        return TransactionTile(
+                          transaction: tx,
+                          controller: widget.controller,
+                          showFullDate: true,
+                          onTap: () {
+                            if (!widget.controller.canEditTransaction(tx)) {
+                              return;
+                            }
+                            Navigator.of(sheetContext).pop();
+                            widget.onEditTransaction(tx);
+                          },
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -188,10 +320,18 @@ class _StatsPageState extends State<StatsPage>
       listenable: Listenable.merge(<Listenable>[
         widget.controller,
         _activeType,
+        _dimension,
       ]),
       builder: (context, _) {
         final type = _activeType.value;
+        final canCompareMembers =
+            widget.controller.activeRole.canViewAllTransactions &&
+                widget.controller.activeSpaceMembers.length > 1;
+        final activeDim = canCompareMembers
+            ? _dimension.value
+            : _StatsDimension.category;
         final breakdown = widget.controller.categoryBreakdown(type);
+        final memberList = widget.controller.memberBreakdown(type);
         final totalAmount = type == TransactionType.expense
             ? widget.controller.monthExpense
             : widget.controller.monthIncome;
@@ -272,8 +412,57 @@ class _StatsPageState extends State<StatsPage>
                               ),
                             ],
                           ),
-                          const SizedBox(height: 22),
-                          if (breakdown.isEmpty)
+                          const SizedBox(height: 14),
+                          if (canCompareMembers) ...[
+                            M3SegmentedSwitch<_StatsDimension>(
+                              segments: const [
+                                ButtonSegment<_StatsDimension>(
+                                  value: _StatsDimension.category,
+                                  label: Text('按分类分析'),
+                                ),
+                                ButtonSegment<_StatsDimension>(
+                                  value: _StatsDimension.member,
+                                  label: Text('按成员贡献'),
+                                ),
+                              ],
+                              selected: activeDim,
+                              onChanged: (next) => _dimension.value = next,
+                            ),
+                            const SizedBox(height: 18),
+                          ] else
+                            const SizedBox(height: 8),
+                          if (activeDim == _StatsDimension.member) ...[
+                            if (memberList.isEmpty)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 36),
+                                child: Center(
+                                  child: Text(
+                                    '本月暂无成员${type.label}数据',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      color: colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            else
+                              ListView.separated(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                itemCount: memberList.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(height: 12),
+                                itemBuilder: (context, index) {
+                                  final item = memberList[index];
+                                  return _MemberBreakdownRow(
+                                    item: item,
+                                    privacyMode: privacy,
+                                    onTap: () => _openMemberDetailSheet(item),
+                                  );
+                                },
+                              ),
+                          ] else if (breakdown.isEmpty)
                             Padding(
                               padding: const EdgeInsets.symmetric(vertical: 36),
                               child: Center(
@@ -652,6 +841,128 @@ class _CategoryBreakdownRow extends StatelessWidget {
                 borderRadius: BorderRadius.circular(6),
                 backgroundColor: colorScheme.surfaceContainerHigh,
                 valueColor: AlwaysStoppedAnimation<Color>(category.iconColor),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MemberBreakdownRow extends StatelessWidget {
+  const _MemberBreakdownRow({
+    required this.item,
+    required this.privacyMode,
+    required this.onTap,
+  });
+
+  final MemberStatItem item;
+  final bool privacyMode;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final percentText = '${(item.ratio * 100).toStringAsFixed(1)}%';
+    final amountText = privacyMode
+        ? '¥****'
+        : LedgerFormatters.formatCurrency(item.amount);
+
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: item.avatarColor.withValues(alpha: 0.16),
+                      shape: BoxShape.circle,
+                    ),
+                    child: SizedBox(
+                      width: 32,
+                      height: 32,
+                      child: Center(
+                        child: Text(
+                          item.creatorName.characters.first,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                            color: item.avatarColor,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    item.creatorName,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                      color: colorScheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: colorScheme.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      child: Text(
+                        item.roleName,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '$percentText · ${item.count}笔',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: colorScheme.onSurfaceVariant,
+                    ).merge(AppTheme.tabularStyle),
+                  ),
+                  const Spacer(),
+                  Text(
+                    amountText,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                      color: colorScheme.onSurface,
+                    ).merge(AppTheme.tabularStyle),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    LucideIcons.chevronRight,
+                    size: 16,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              LinearProgressIndicator(
+                value: item.ratio.clamp(0.0, 1.0),
+                minHeight: 7,
+                borderRadius: BorderRadius.circular(6),
+                backgroundColor: colorScheme.surfaceContainerHigh,
+                valueColor: AlwaysStoppedAnimation<Color>(item.avatarColor),
               ),
             ],
           ),

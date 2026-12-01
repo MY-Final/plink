@@ -6,13 +6,16 @@ import '../../theme/app_theme.dart';
 import '../../utils/formatters.dart';
 import 'app_bottom_sheet.dart';
 
-/// Unified account selection bottom sheet displaying icon, name, subtitle, and tabular balance.
+/// Unified account selection bottom sheet displaying icon, name, subtitle, and tabular balance,
+/// with account-level RBAC locking for unauthorized accounts.
 Future<AccountModel?> showAccountPickerSheet({
   required BuildContext context,
   required List<AccountModel> accounts,
   required String selectedAccountId,
   String title = '选择账户',
   String? disabledAccountId,
+  Set<String>? allowedAccountIds,
+  bool hideUnauthorizedBalance = false,
 }) {
   return showAppBottomSheet<AccountModel>(
     context: context,
@@ -33,7 +36,10 @@ Future<AccountModel?> showAccountPickerSheet({
         itemBuilder: (context, index) {
           final account = accounts[index];
           final isSelected = account.id == selectedAccountId;
-          final isDisabled = account.id == disabledAccountId;
+          final isSameSide = account.id == disabledAccountId;
+          final isUnauthorized = allowedAccountIds != null &&
+              !allowedAccountIds.contains(account.id);
+          final isDisabled = isSameSide || isUnauthorized;
           final isNegative = account.balance < 0;
 
           return Material(
@@ -98,7 +104,11 @@ Future<AccountModel?> showAccountPickerSheet({
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                isDisabled ? '不可与另一侧账户相同' : account.subtitle,
+                                isUnauthorized
+                                    ? '当前角色无权访问此账户'
+                                    : isSameSide
+                                        ? '不可与另一侧账户相同'
+                                        : account.subtitle,
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w400,
@@ -109,16 +119,25 @@ Future<AccountModel?> showAccountPickerSheet({
                           ),
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          '${isNegative ? '-' : ''}¥${LedgerFormatters.formatAmount(account.balance)}',
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w500,
-                            color: isNegative
-                                ? colorScheme.error
-                                : colorScheme.onSurface,
-                          ).merge(AppTheme.tabularStyle),
-                        ),
+                        if (isUnauthorized)
+                          Icon(
+                            LucideIcons.lock,
+                            size: 16,
+                            color: colorScheme.onSurfaceVariant,
+                          )
+                        else
+                          Text(
+                            hideUnauthorizedBalance
+                                ? '****'
+                                : '${isNegative ? '-' : ''}¥${LedgerFormatters.formatAmount(account.balance)}',
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w500,
+                              color: isNegative
+                                  ? colorScheme.error
+                                  : colorScheme.onSurface,
+                            ).merge(AppTheme.tabularStyle),
+                          ),
                         if (isSelected) ...[
                           const SizedBox(width: 8),
                           Icon(

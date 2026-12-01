@@ -57,6 +57,8 @@ class LucideIconRegistry {
     'landmark': LucideIcons.landmark,
     'wrench': LucideIcons.wrench,
     'arrowLeftRight': LucideIcons.arrowLeftRight,
+    'user': LucideIcons.user,
+    'users': LucideIcons.users,
   };
 
   /// Curated lifestyle & finance icons shown in the custom category dialog.
@@ -111,10 +113,11 @@ class LucideIconRegistry {
   }
 }
 
-/// Ledger category backed by an icon string key for database serialization.
+/// Ledger category strictly bound to a LedgerSpace and backed by a Lucide icon string key.
 class CategoryModel {
   const CategoryModel({
     required this.id,
+    required this.ledgerId,
     required this.name,
     required this.type,
     required this.iconKey,
@@ -124,6 +127,7 @@ class CategoryModel {
   });
 
   final String id;
+  final String ledgerId;
   final String name;
   final TransactionType type;
   final String iconKey;
@@ -137,6 +141,7 @@ class CategoryModel {
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
+        'ledgerId': ledgerId,
         'name': name,
         'type': type.name,
         'iconKey': iconKey,
@@ -148,6 +153,7 @@ class CategoryModel {
   factory CategoryModel.fromJson(Map<String, dynamic> json) {
     return CategoryModel(
       id: json['id'] as String,
+      ledgerId: json['ledgerId'] as String? ?? 'space_family',
       name: json['name'] as String,
       type: TransactionType.values.byName(json['type'] as String),
       iconKey: json['iconKey'] as String,

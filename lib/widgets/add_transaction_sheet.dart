@@ -60,7 +60,9 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
     _remarkFocusNode.addListener(_onRemarkFocusChanged);
     final editing = widget.editingTransaction;
     final template = editing ?? widget.repeatFrom;
-    final accounts = widget.controller.accounts;
+    final accounts = widget.controller.visibleAccounts.isNotEmpty
+        ? widget.controller.visibleAccounts
+        : widget.controller.accounts;
 
     final startType =
         template?.type ?? widget.initialType ?? TransactionType.expense;
@@ -328,7 +330,9 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final accounts = widget.controller.accounts;
+    final allAccounts = widget.controller.accounts;
+    final visibleAccounts = widget.controller.visibleAccounts;
+    final canTransfer = widget.controller.activeRole.canTransfer;
 
     return Padding(
       padding: EdgeInsets.only(
@@ -441,19 +445,20 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                               valueListenable: _transactionType,
                               builder: (context, type, _) {
                                 return M3SegmentedSwitch<TransactionType>(
-                                  segments: const [
-                                    ButtonSegment<TransactionType>(
+                                  segments: [
+                                    const ButtonSegment<TransactionType>(
                                       value: TransactionType.expense,
                                       label: Text('支出'),
                                     ),
-                                    ButtonSegment<TransactionType>(
+                                    const ButtonSegment<TransactionType>(
                                       value: TransactionType.income,
                                       label: Text('收入'),
                                     ),
-                                    ButtonSegment<TransactionType>(
-                                      value: TransactionType.transfer,
-                                      label: Text('转账'),
-                                    ),
+                                    if (canTransfer)
+                                      const ButtonSegment<TransactionType>(
+                                        value: TransactionType.transfer,
+                                        label: Text('转账'),
+                                      ),
                                   ],
                                   selected: type,
                                   onChanged: _onTypeChanged,
@@ -604,11 +609,12 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                                       builder: (context, selectedAccountId, _) {
                                         return ListView.separated(
                                           scrollDirection: Axis.horizontal,
-                                          itemCount: accounts.length,
+                                          itemCount: visibleAccounts.length,
                                           separatorBuilder: (_, _) =>
                                               const SizedBox(width: 8),
                                           itemBuilder: (context, index) {
-                                            final account = accounts[index];
+                                            final account =
+                                                visibleAccounts[index];
                                             final selected =
                                                 account.id == selectedAccountId;
                                             final fgColor = selected
@@ -679,7 +685,12 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                         return Padding(
                           padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
                           child: _TransferAccountsCard(
-                            accounts: accounts,
+                            accounts: allAccounts,
+                            allowedAccountIds: widget
+                                .controller.activeMember.allowedAccountIds
+                                .toSet(),
+                            hideUnauthorizedBalance: !widget
+                                .controller.activeRole.canViewTotalAssets,
                             fromNotifier: _selectedAccountId,
                             toNotifier: _toAccountId,
                             onSwap: _swapTransferAccounts,
@@ -977,12 +988,16 @@ class _MetaPillButton extends StatelessWidget {
 class _TransferAccountsCard extends StatelessWidget {
   const _TransferAccountsCard({
     required this.accounts,
+    required this.allowedAccountIds,
+    required this.hideUnauthorizedBalance,
     required this.fromNotifier,
     required this.toNotifier,
     required this.onSwap,
   });
 
   final List<AccountModel> accounts;
+  final Set<String> allowedAccountIds;
+  final bool hideUnauthorizedBalance;
   final ValueNotifier<String> fromNotifier;
   final ValueNotifier<String> toNotifier;
   final VoidCallback onSwap;
@@ -1009,6 +1024,8 @@ class _TransferAccountsCard extends StatelessWidget {
                     selectedId: fromNotifier.value,
                     otherAccountId: toNotifier.value,
                     accounts: accounts,
+                    allowedAccountIds: allowedAccountIds,
+                    hideUnauthorizedBalance: hideUnauthorizedBalance,
                     onPicked: (acc) => fromNotifier.value = acc.id,
                   ),
                 ),
@@ -1030,6 +1047,8 @@ class _TransferAccountsCard extends StatelessWidget {
                     selectedId: toNotifier.value,
                     otherAccountId: fromNotifier.value,
                     accounts: accounts,
+                    allowedAccountIds: allowedAccountIds,
+                    hideUnauthorizedBalance: hideUnauthorizedBalance,
                     onPicked: (acc) => toNotifier.value = acc.id,
                   ),
                 ),
@@ -1048,6 +1067,8 @@ class _AccountPickerTile extends StatelessWidget {
     required this.selectedId,
     required this.otherAccountId,
     required this.accounts,
+    required this.allowedAccountIds,
+    required this.hideUnauthorizedBalance,
     required this.onPicked,
   });
 
@@ -1055,6 +1076,8 @@ class _AccountPickerTile extends StatelessWidget {
   final String selectedId;
   final String otherAccountId;
   final List<AccountModel> accounts;
+  final Set<String> allowedAccountIds;
+  final bool hideUnauthorizedBalance;
   final ValueChanged<AccountModel> onPicked;
 
   @override
@@ -1076,6 +1099,8 @@ class _AccountPickerTile extends StatelessWidget {
             accounts: accounts,
             selectedAccountId: current.id,
             disabledAccountId: accounts.length > 1 ? otherAccountId : null,
+            allowedAccountIds: allowedAccountIds,
+            hideUnauthorizedBalance: hideUnauthorizedBalance,
             title: '选择$label',
           );
           if (picked != null) {

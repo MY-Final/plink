@@ -54,14 +54,20 @@ class _AccountsPageState extends State<AccountsPage>
           ),
         ),
       ),
-      trailing: TextButton.icon(
-        onPressed: () {
-          Navigator.of(context).pop();
-          _openAccountEditor(editing: account);
-        },
-        icon: const Icon(LucideIcons.pencil, size: 15),
-        label: const Text('编辑账户'),
-      ),
+      trailing: widget.controller.activeRole.canManageAccountsAndBudget &&
+              !widget.controller.activeRole.isElderFriendlyMode
+          ? TextButton.icon(
+              onPressed: () {
+                Navigator.of(context).pop();
+                _openAccountEditor(editing: account);
+              },
+              icon: const Icon(LucideIcons.pencil, size: 15),
+              label: const Text('编辑账户'),
+            )
+          : IconButton(
+              onPressed: () => Navigator.of(context).pop(),
+              icon: const Icon(LucideIcons.x, size: 20),
+            ),
       wrapInScrollView: false,
       maxHeightFactor: 0.72,
       builder: (sheetContext) {
@@ -162,7 +168,12 @@ class _AccountsPageState extends State<AccountsPage>
       listenable: widget.controller,
       builder: (context, _) {
         final privacy = widget.controller.privacyMode;
-        final accounts = widget.controller.accounts;
+        final accounts = widget.controller.visibleAccounts;
+        final role = widget.controller.activeRole;
+        final maskAssets = privacy || !role.canViewTotalAssets;
+        final canTransfer = role.canTransfer && accounts.length >= 2;
+        final canManageAcc =
+            role.canManageAccountsAndBudget && !role.isElderFriendlyMode;
 
         return CustomScrollView(
           slivers: [
@@ -222,11 +233,11 @@ class _AccountsPageState extends State<AccountsPage>
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            privacy
+                            maskAssets
                                 ? '¥ ****'
                                 : '¥ ${LedgerFormatters.formatAmount(widget.controller.totalNetAssets)}',
                             style: TextStyle(
-                              fontSize: 35,
+                              fontSize: role.isElderFriendlyMode ? 39 : 35,
                               fontWeight: FontWeight.w500,
                               letterSpacing: -0.5,
                               color: colorScheme.onPrimary,
@@ -236,7 +247,7 @@ class _AccountsPageState extends State<AccountsPage>
                           Row(
                             children: [
                               Text(
-                                privacy
+                                maskAssets
                                     ? '总资产 ¥****'
                                     : '总资产 ¥${LedgerFormatters.formatAmount(widget.controller.positiveAssets)}',
                                 style: TextStyle(
@@ -247,7 +258,7 @@ class _AccountsPageState extends State<AccountsPage>
                               ),
                               const SizedBox(width: 16),
                               Text(
-                                privacy
+                                maskAssets
                                     ? '负债 ¥****'
                                     : '负债 ¥${LedgerFormatters.formatAmount(widget.controller.liabilities)}',
                                 style: TextStyle(
@@ -258,55 +269,63 @@ class _AccountsPageState extends State<AccountsPage>
                               ),
                             ],
                           ),
-                          const SizedBox(height: 16),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: FilledButton.tonalIcon(
-                                  onPressed: widget.onStartTransfer,
-                                  style: FilledButton.styleFrom(
-                                    elevation: 0,
-                                    backgroundColor: colorScheme.onPrimary
-                                        .withValues(alpha: 0.18),
-                                    foregroundColor: colorScheme.onPrimary,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(14),
+                          if (canTransfer || canManageAcc) ...[
+                            const SizedBox(height: 16),
+                            Row(
+                              children: [
+                                if (canTransfer)
+                                  Expanded(
+                                    child: FilledButton.tonalIcon(
+                                      onPressed: widget.onStartTransfer,
+                                      style: FilledButton.styleFrom(
+                                        elevation: 0,
+                                        backgroundColor: colorScheme.onPrimary
+                                            .withValues(alpha: 0.18),
+                                        foregroundColor: colorScheme.onPrimary,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                        ),
+                                      ),
+                                      icon: const Icon(
+                                        LucideIcons.arrowLeftRight,
+                                        size: 16,
+                                      ),
+                                      label: const Text(
+                                        '账户转账',
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.w500),
+                                      ),
                                     ),
                                   ),
-                                  icon: const Icon(
-                                    LucideIcons.arrowLeftRight,
-                                    size: 16,
-                                  ),
-                                  label: const Text(
-                                    '账户转账',
-                                    style:
-                                        TextStyle(fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: FilledButton.tonalIcon(
-                                  onPressed: () => _openAccountEditor(),
-                                  style: FilledButton.styleFrom(
-                                    elevation: 0,
-                                    backgroundColor: colorScheme.onPrimary
-                                        .withValues(alpha: 0.18),
-                                    foregroundColor: colorScheme.onPrimary,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(14),
+                                if (canTransfer && canManageAcc)
+                                  const SizedBox(width: 10),
+                                if (canManageAcc)
+                                  Expanded(
+                                    child: FilledButton.tonalIcon(
+                                      onPressed: () => _openAccountEditor(),
+                                      style: FilledButton.styleFrom(
+                                        elevation: 0,
+                                        backgroundColor: colorScheme.onPrimary
+                                            .withValues(alpha: 0.18),
+                                        foregroundColor: colorScheme.onPrimary,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                        ),
+                                      ),
+                                      icon:
+                                          const Icon(LucideIcons.plus, size: 16),
+                                      label: const Text(
+                                        '添加账户',
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.w500),
+                                      ),
                                     ),
                                   ),
-                                  icon: const Icon(LucideIcons.plus, size: 16),
-                                  label: const Text(
-                                    '添加账户',
-                                    style:
-                                        TextStyle(fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -320,10 +339,10 @@ class _AccountsPageState extends State<AccountsPage>
                 child: Row(
                   children: [
                     const Text(
-                      '全部账户',
+                      '授权账户',
                       style: TextStyle(
                         fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
                     const Spacer(),

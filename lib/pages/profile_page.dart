@@ -10,9 +10,11 @@ import '../utils/formatters.dart';
 import '../widgets/category_manager_sheet.dart';
 import '../widgets/common/app_bottom_sheet.dart';
 import '../widgets/data_backup_dialog.dart';
+import '../widgets/member_role_manager_sheet.dart';
 import '../widgets/permission_manager_sheet.dart';
 import '../widgets/profile_editor_sheet.dart';
 import '../widgets/security_lock_sheet.dart';
+import '../widgets/space_switcher_sheet.dart';
 import '../widgets/theme_picker_sheet.dart';
 
 /// Minimalist Profile & Settings tab with editable account card and concise settings rows.
@@ -356,7 +358,7 @@ class _ProfilePageState extends State<ProfilePage>
                                     ),
                                     const SizedBox(height: 3),
                                     Text(
-                                      widget.controller.gender.label,
+                                      '${widget.controller.activeSpace.name} · ${widget.controller.activeRole.name}',
                                       style: TextStyle(
                                         fontSize: 12.5,
                                         fontWeight: FontWeight.w400,
@@ -423,8 +425,8 @@ class _ProfilePageState extends State<ProfilePage>
                                   Expanded(
                                     child: _DashboardStatItem(
                                       value:
-                                          '${widget.controller.totalCategoryCount}',
-                                      label: '分类数',
+                                          '${widget.controller.visibleAccounts.length}',
+                                      label: '管理账户数',
                                     ),
                                   ),
                                 ],
@@ -435,6 +437,54 @@ class _ProfilePageState extends State<ProfilePage>
                       ),
                     ),
                   ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            RepaintBoundary(
+              child: DecoratedBox(
+                decoration: AppTheme.cardDecoration(colorScheme, radius: 24),
+                child: Column(
+                  children: [
+                    _SettingsTile(
+                      icon: LucideIcons.repeat,
+                      iconColor: colorScheme.primary,
+                      title: '切换体验视角',
+                      trailingText:
+                          '${widget.controller.activeMember.nickname} (${widget.controller.activeRole.name})',
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(24),
+                      ),
+                      onTap: () => showPerspectiveSwitcherSheet(
+                        context,
+                        widget.controller,
+                      ),
+                    ),
+                    _tileDivider(colorScheme),
+                    _SettingsTile(
+                      icon: LucideIcons.users,
+                      iconColor: colorScheme.secondary,
+                      title: '成员与自定义角色管理',
+                      trailingText:
+                          '${widget.controller.activeSpaceMembers.length} 人',
+                      onTap: () => showMemberRoleCenterSheet(
+                        context,
+                        widget.controller,
+                      ),
+                    ),
+                    _tileDivider(colorScheme),
+                    _SettingsTile(
+                      icon: LucideIcons.layers,
+                      iconColor: colorScheme.tertiary,
+                      title: '切换账本空间',
+                      trailingText: widget.controller.activeSpace.name,
+                      borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(24),
+                      ),
+                      onTap: () =>
+                          showSpaceSwitcherSheet(context, widget.controller),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -477,9 +527,21 @@ class _ProfilePageState extends State<ProfilePage>
                       icon: LucideIcons.piggyBank,
                       iconColor: colorScheme.tertiary,
                       title: '月度预算',
-                      trailingText:
-                          '¥${LedgerFormatters.formatAmount(widget.controller.monthlyBudget, includeDecimals: false)}',
-                      onTap: widget.onEditBudget,
+                      trailingText: widget.controller.activeRole.canViewTotalAssets
+                          ? '¥${LedgerFormatters.formatAmount(widget.controller.monthlyBudget, includeDecimals: false)}'
+                          : '****',
+                      onTap: widget
+                              .controller.activeRole.canManageAccountsAndBudget
+                          ? widget.onEditBudget
+                          : () {
+                              ScaffoldMessenger.of(context)
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  const SnackBar(
+                                    content: Text('当前角色无权修改空间月度预算'),
+                                  ),
+                                );
+                            },
                     ),
                     _tileDivider(colorScheme),
                     _SettingsTile(

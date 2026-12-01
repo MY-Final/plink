@@ -19,7 +19,11 @@ class HeroOverviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final role = controller.activeRole;
     final privacy = controller.privacyMode;
+    final maskAssets = privacy || !role.canViewTotalAssets;
+    final canEditBudget = role.canManageAccountsAndBudget;
+    final isElder = role.isElderFriendlyMode;
     final expense = controller.monthExpense;
     final income = controller.monthIncome;
     final balance = controller.monthBalance;
@@ -59,9 +63,9 @@ class HeroOverviewCard extends StatelessWidget {
                 Row(
                   children: [
                     Text(
-                      '本月总支出',
+                      role.canViewAllTransactions ? '本月总支出' : '我的本月支出',
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: isElder ? 15 : 13,
                         fontWeight: FontWeight.w500,
                         color: colorScheme.onPrimaryContainer
                             .withValues(alpha: 0.85),
@@ -129,7 +133,7 @@ class HeroOverviewCard extends StatelessWidget {
                               ? '****'
                               : LedgerFormatters.formatAmount(animatedExpense),
                           style: TextStyle(
-                            fontSize: 37,
+                            fontSize: isElder ? 42 : 37,
                             fontWeight: FontWeight.w500,
                             letterSpacing: -0.5,
                             color: colorScheme.onPrimaryContainer,
@@ -141,7 +145,7 @@ class HeroOverviewCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 14),
                 InkWell(
-                  onTap: onBudgetTap,
+                  onTap: canEditBudget ? onBudgetTap : null,
                   borderRadius: BorderRadius.circular(8),
                   child: Column(
                     children: [
@@ -149,7 +153,7 @@ class HeroOverviewCard extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
-                            privacy
+                            maskAssets
                                 ? '月度预算 ¥****'
                                 : '月度预算 ¥${LedgerFormatters.formatAmount(budget, includeDecimals: false)}',
                             style: TextStyle(
@@ -159,17 +163,17 @@ class HeroOverviewCard extends StatelessWidget {
                             ).merge(AppTheme.tabularStyle),
                           ),
                           Text(
-                            privacy
-                                ? '已用 **%'
+                            maskAssets
+                                ? '权限脱敏'
                                 : isOverBudget
                                     ? '已超支 ¥${LedgerFormatters.formatAmount(overAmount)}'
                                     : '已用 ${(ratio * 100).toStringAsFixed(1)}%',
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w500,
-                              color: isOverBudget
+                              color: isOverBudget && !maskAssets
                                   ? colorScheme.error
-                                  : isNearBudget
+                                  : isNearBudget && !maskAssets
                                       ? const Color(0xFFB06000)
                                       : colorScheme.onPrimaryContainer
                                           .withValues(alpha: 0.85),
@@ -179,7 +183,7 @@ class HeroOverviewCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 8),
                       LinearProgressIndicator(
-                        value: clampedProgress,
+                        value: maskAssets ? 0.0 : clampedProgress,
                         minHeight: 7,
                         borderRadius: BorderRadius.circular(8),
                         backgroundColor: colorScheme.surfaceContainerLowest
@@ -203,7 +207,7 @@ class HeroOverviewCard extends StatelessWidget {
                         label: '本月收入',
                         amountText: LedgerFormatters.formatCurrency(
                           income,
-                          privacyMode: privacy,
+                          privacyMode: maskAssets,
                         ),
                         icon: LucideIcons.arrowDownLeft,
                         iconBg: const Color(0xFFD3F5E3),
@@ -216,7 +220,7 @@ class HeroOverviewCard extends StatelessWidget {
                         label: '本月结余',
                         amountText: LedgerFormatters.formatCurrency(
                           balance,
-                          privacyMode: privacy,
+                          privacyMode: maskAssets,
                         ),
                         icon: LucideIcons.wallet,
                         iconBg: colorScheme.primaryContainer,

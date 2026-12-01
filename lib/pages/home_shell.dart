@@ -6,8 +6,10 @@ import '../models/transaction_model.dart';
 import '../models/transaction_type.dart';
 import '../state/ledger_controller.dart';
 import '../widgets/add_transaction_sheet.dart';
+import '../widgets/common/app_bottom_sheet.dart';
 import '../widgets/global_search_sheet.dart';
 import '../widgets/security_lock_sheet.dart';
+import '../widgets/theme_picker_sheet.dart';
 import '../widgets/top_app_bar.dart';
 import 'accounts_page.dart';
 import 'bills_page.dart';
@@ -171,41 +173,57 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   Future<void> _showBudgetDialog() async {
+    if (!widget.controller.activeRole.canManageAccountsAndBudget) return;
     final textController = TextEditingController(
       text: widget.controller.monthlyBudget.toStringAsFixed(0),
     );
-    final result = await showDialog<double>(
+    final result = await showAppBottomSheet<double>(
       context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.45),
-      builder: (dialogContext) {
-        return AlertDialog(
-          elevation: 0,
-          title: const Text('设置月度预算'),
-          content: TextField(
-            controller: textController,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: const InputDecoration(
-              prefixText: '¥ ',
-              hintText: '输入月度预算金额',
-              border: OutlineInputBorder(),
-            ),
+      title: '设置月度预算',
+      builder: (sheetContext) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: textController,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  prefixText: '¥ ',
+                  hintText: '输入月度预算金额',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(sheetContext).pop(),
+                      child: const Text('取消'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () {
+                        final val =
+                            double.tryParse(textController.text.trim());
+                        if (val != null && val > 0) {
+                          Navigator.of(sheetContext).pop(val);
+                        }
+                      },
+                      child: const Text('保存预算'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final val = double.tryParse(textController.text.trim());
-                if (val != null && val > 0) {
-                  Navigator.of(dialogContext).pop(val);
-                }
-              },
-              child: const Text('保存'),
-            ),
-          ],
         );
       },
     );
@@ -292,6 +310,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                           return LedgerTopBar(
                             controller: widget.controller,
                             onOpenSearch: _openGlobalSearch,
+                            onOpenPalette: () => showAppearanceSheet(
+                              context,
+                              widget.controller,
+                            ),
                           );
                         }
                         final title = index == 2 ? '账户与资产' : '我的';
@@ -315,7 +337,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               floatingActionButton: ValueListenableBuilder<int>(
                 valueListenable: _currentIndex,
                 builder: (context, index, _) {
-                  if (index != 0) return const SizedBox.shrink();
+                  final role = widget.controller.activeRole;
+                  if (index != 0 ||
+                      !role.canCreateTransaction ||
+                      role.isElderFriendlyMode) {
+                    return const SizedBox.shrink();
+                  }
                   return FloatingActionButton.extended(
                     onPressed: _openAddTransactionSheet,
                     backgroundColor: colorScheme.primary,

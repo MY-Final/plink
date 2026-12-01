@@ -48,6 +48,13 @@ class _DataBackupContentState extends State<_DataBackupContent> {
         '已复制完整 JSON 备份到剪贴板（共 ${widget.controller.totalTransactionCount} 笔账单）';
   }
 
+  Future<void> _copyExportCsv() async {
+    final csvText = widget.controller.exportCsv();
+    await Clipboard.setData(ClipboardData(text: csvText));
+    _statusMessage.value =
+        '已复制「${widget.controller.activeSpace.name}」当前视角可见账单 CSV 到剪贴板（共 ${widget.controller.totalTransactionCount} 笔）';
+  }
+
   void _importJson() {
     final text = _importController.text.trim();
     if (text.isEmpty) {
@@ -84,20 +91,38 @@ class _DataBackupContentState extends State<_DataBackupContent> {
             ),
           ),
           const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.tonalIcon(
-              onPressed: _copyExportJson,
-              style: FilledButton.styleFrom(
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: _copyExportCsv,
+                  style: FilledButton.styleFrom(
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  icon: const Icon(LucideIcons.fileSpreadsheet, size: 17),
+                  label: const Text('导出视角 CSV'),
                 ),
               ),
-              icon: const Icon(LucideIcons.copy, size: 17),
-              label: const Text('一键复制 JSON 备份'),
-            ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: _copyExportJson,
+                  style: FilledButton.styleFrom(
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  icon: const Icon(LucideIcons.copy, size: 17),
+                  label: const Text('复制 JSON 备份'),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 14),
           TextField(
