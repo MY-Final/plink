@@ -9,7 +9,6 @@ import '../widgets/add_transaction_sheet.dart';
 import '../widgets/common/app_bottom_sheet.dart';
 import '../widgets/global_search_sheet.dart';
 import '../widgets/security_lock_sheet.dart';
-import '../widgets/theme_picker_sheet.dart';
 import '../widgets/top_app_bar.dart';
 import 'accounts_page.dart';
 import 'bills_page.dart';
@@ -310,10 +309,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                           return LedgerTopBar(
                             controller: widget.controller,
                             onOpenSearch: _openGlobalSearch,
-                            onOpenPalette: () => showAppearanceSheet(
-                              context,
-                              widget.controller,
-                            ),
                           );
                         }
                         final title = index == 2 ? '账户与资产' : '我的';

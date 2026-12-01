@@ -4,21 +4,20 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../models/time_dimension.dart';
 import '../state/ledger_controller.dart';
 import 'common/app_bottom_sheet.dart';
+import 'member_role_manager_sheet.dart';
 import 'space_switcher_sheet.dart';
 
-/// Streamlined top bar with LedgerSpace switcher capsule, current role badge,
-/// period capsule navigation, global search, and Material You theme palette trigger.
+/// Streamlined top bar with LedgerSpace switcher capsule, global search,
+/// period capsule navigation, and quick perspective switcher.
 class LedgerTopBar extends StatelessWidget {
   const LedgerTopBar({
     super.key,
     required this.controller,
     required this.onOpenSearch,
-    this.onOpenPalette,
   });
 
   final LedgerController controller;
   final VoidCallback onOpenSearch;
-  final VoidCallback? onOpenPalette;
 
   Future<void> _showMonthPicker(BuildContext context) async {
     int year = controller.selectedMonth.year;
@@ -163,7 +162,7 @@ class LedgerTopBar extends StatelessWidget {
                               children: [
                                 Icon(
                                   space.type.icon,
-                                  size: 15,
+                                  size: 16,
                                   color: space.color,
                                 ),
                                 const SizedBox(width: 7),
@@ -173,38 +172,16 @@ class LedgerTopBar extends StatelessWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      fontSize: 14.5,
+                                      fontSize: 15.5,
                                       fontWeight: FontWeight.w500,
                                       color: colorScheme.onSurface,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: member.avatarColor
-                                        .withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 7,
-                                      vertical: 2,
-                                    ),
-                                    child: Text(
-                                      '${member.nickname}·${role.name}',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w500,
-                                        color: member.avatarColor,
-                                      ),
                                     ),
                                   ),
                                 ),
                                 const SizedBox(width: 4),
                                 Icon(
                                   LucideIcons.chevronDown,
-                                  size: 14,
+                                  size: 15,
                                   color: colorScheme.onSurfaceVariant,
                                 ),
                               ],
@@ -214,7 +191,7 @@ class LedgerTopBar extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const Spacer(),
                   IconButton(
                     onPressed: onOpenSearch,
                     tooltip: '全局搜索账单',
@@ -225,20 +202,9 @@ class LedgerTopBar extends StatelessWidget {
                       color: colorScheme.onSurfaceVariant,
                     ),
                   ),
-                  if (onOpenPalette != null)
-                    IconButton(
-                      onPressed: onOpenPalette,
-                      tooltip: '个性装扮与主题色',
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(
-                        LucideIcons.palette,
-                        size: 20,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               Row(
                 children: [
                   DecoratedBox(
@@ -314,7 +280,7 @@ class LedgerTopBar extends StatelessWidget {
                     ),
                   ),
                   if (!controller.isCurrentPeriod) ...[
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     ActionChip(
                       label: const Text('回本期'),
                       onPressed: () {
@@ -331,6 +297,48 @@ class LedgerTopBar extends StatelessWidget {
                       visualDensity: VisualDensity.compact,
                     ),
                   ],
+                  const Spacer(),
+                  Material(
+                    color: member.avatarColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(18),
+                    child: InkWell(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        showPerspectiveSwitcherSheet(context, controller);
+                      },
+                      borderRadius: BorderRadius.circular(18),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(9, 5, 7, 5),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: member.avatarColor,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const SizedBox(width: 7, height: 7),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '${member.nickname}·${role.name}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: member.avatarColor,
+                              ),
+                            ),
+                            const SizedBox(width: 3),
+                            Icon(
+                              LucideIcons.chevronDown,
+                              size: 13,
+                              color: member.avatarColor,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ],
