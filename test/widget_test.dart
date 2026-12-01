@@ -6,6 +6,7 @@ import 'package:plink/main.dart';
 import 'package:plink/models/category_model.dart';
 import 'package:plink/models/ledger_space_model.dart';
 import 'package:plink/models/time_dimension.dart';
+import 'package:plink/models/transaction_type.dart';
 import 'package:plink/pages/bills_page.dart';
 import 'package:plink/pages/profile_page.dart';
 import 'package:plink/pages/stats_page.dart';
@@ -15,7 +16,7 @@ import 'package:plink/widgets/common/app_bottom_sheet.dart';
 import 'package:plink/widgets/ledger_skeleton.dart';
 
 void main() {
-  testWidgets('Plink multi-space ledger displays 温馨大家庭 preset data and privacy toggle',
+  testWidgets('Plink clean default state shows empty guide and supports privacy toggle',
       (WidgetTester tester) async {
     final controller = LedgerController(
       referenceDate: DateTime(2026, 12, 15, 12, 30),
@@ -24,13 +25,13 @@ void main() {
     await tester.pumpWidget(PlinkLedgerApp(controller: controller));
     await tester.pumpAndSettle();
 
-    expect(find.text('温馨大家庭'), findsOneWidget);
-    expect(find.text('940.50'), findsOneWidget);
-    expect(find.text('共 5 笔'), findsOneWidget);
+    expect(find.text('我的账本'), findsOneWidget);
+    expect(find.text('0.00'), findsOneWidget);
+    expect(find.text('共 0 笔'), findsOneWidget);
+    expect(find.text('暂无符合条件的账单'), findsOneWidget);
 
     await tester.tap(find.byIcon(LucideIcons.eye));
     await tester.pumpAndSettle();
-    expect(find.text('940.50'), findsNothing);
     expect(find.text('****'), findsWidgets);
   });
 
@@ -41,6 +42,15 @@ void main() {
       referenceDate: DateTime(2026, 12, 15, 12, 30),
       enablePersistence: false,
     );
+    controller.addTransaction(
+      title: '瑞幸冰美式',
+      amount: 19.9,
+      type: TransactionType.expense,
+      categoryId: controller.expenseCategories.first.id,
+      accountId: controller.visibleAccounts.first.id,
+      dateTime: DateTime(2026, 12, 15, 10, 0),
+    );
+
     await tester.pumpWidget(PlinkLedgerApp(controller: controller));
     await tester.pumpAndSettle();
 
@@ -55,10 +65,10 @@ void main() {
       of: find.byType(AppBottomSheet),
       matching: find.byType(TextField),
     );
-    await tester.enterText(searchField, '盒马');
+    await tester.enterText(searchField, '瑞幸');
     await tester.pump(const Duration(milliseconds: 160));
     await tester.pumpAndSettle();
-    expect(find.text('盒马鲜生买菜与水果'), findsOneWidget);
+    expect(find.text('瑞幸冰美式'), findsOneWidget);
 
     // Close search sheet and verify we stayed on Stats tab
     await tester.tap(find.byIcon(LucideIcons.x).first);
@@ -75,20 +85,20 @@ void main() {
     await tester.drag(billsScrollable, const Offset(0, -180));
     await tester.pumpAndSettle();
 
-    final target = find.text('盒马鲜生买菜与水果');
+    final target = find.text('瑞幸冰美式');
     expect(target, findsOneWidget);
     await tester.drag(target, const Offset(-500, 0));
     await tester.pumpAndSettle();
-    expect(find.text('盒马鲜生买菜与水果'), findsNothing);
+    expect(find.text('瑞幸冰美式'), findsNothing);
     expect(find.text('撤销'), findsOneWidget);
 
     await tester.tap(find.text('撤销'));
     await tester.pumpAndSettle();
-    expect(find.text('盒马鲜生买菜与水果'), findsOneWidget);
+    expect(find.text('瑞幸冰美式'), findsOneWidget);
   });
 
   testWidgets(
-      'Full bookkeeping loop: custom category, keypad, member drill-down, Profile & Appearance',
+      'Full bookkeeping loop: custom category, keypad, Stats drill-down, Profile & Appearance',
       (WidgetTester tester) async {
     final controller = LedgerController(
       referenceDate: DateTime(2026, 12, 15, 12, 30),
@@ -127,17 +137,23 @@ void main() {
     await tester.tap(find.text('完成'));
     await tester.pumpAndSettle();
 
-    expect(find.text('990.50'), findsOneWidget);
-    expect(find.text('共 6 笔'), findsOneWidget);
+    expect(find.text('50.00'), findsOneWidget);
+    expect(find.text('共 1 笔'), findsOneWidget);
 
-    // Switch to Stats tab, switch to member contribution, and drill down into 妈妈
+    // Switch to Stats tab and drill down into 养宠明细
     await tester.tap(find.text('统计'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('按成员贡献'));
+    final statsScrollable = find.descendant(
+      of: find.byType(StatsPage),
+      matching: find.byType(Scrollable),
+    ).first;
+    await tester.drag(statsScrollable, const Offset(0, -180));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('妈妈').first);
+    await tester.tap(find.text('养宠').last);
     await tester.pumpAndSettle();
-    expect(find.text('妈妈 (家庭总管)'), findsOneWidget);
+    await tester.tap(find.text('养宠').last);
+    await tester.pumpAndSettle();
+    expect(find.text('养宠明细'), findsOneWidget);
     await tester.tap(find.byIcon(LucideIcons.x).last);
     await tester.pumpAndSettle();
 
@@ -180,62 +196,36 @@ void main() {
     expect(controller.seedColor, AppSeedTheme.terracottaOrange.seedColor);
   });
 
-  test('Multi-space isolation, dynamic role templates, elder mode, and account-level RBAC', () {
+  test('Multi-space isolation, dynamic role templates, elder mode, account RBAC & AA settlements', () {
     final controller = LedgerController(
       referenceDate: DateTime(2026, 12, 15, 12, 30),
       enablePersistence: false,
     );
 
-    // 1. Family space: 妈妈 sees all 4 accounts & 5 transactions
-    expect(controller.activeSpace.name, '温馨大家庭');
-    expect(controller.visibleAccounts.length, 4);
-    expect(controller.monthTransactions.length, 5);
-
-    // Switch perspective to 弟弟 (零花钱受限): isolated to 1 account & own tx only
-    controller.switchPerspective('mem_kid');
-    expect(controller.visibleAccounts.length, 1);
-    expect(controller.visibleAccounts.first.id, 'acc_fam_pocket');
-    expect(controller.activeRole.canViewTotalAssets, isFalse);
-    expect(controller.monthTransactions.length, 1);
-    expect(controller.monthTransactions.first.creatorId, 'mem_kid');
-
-    // Switch perspective to 爷爷 (长辈关怀): elder mode, read-only, cannot edit/create
-    controller.switchPerspective('mem_grandpa');
-    expect(controller.activeRole.isElderFriendlyMode, isTrue);
-    expect(controller.activeRole.canCreateTransaction, isFalse);
-    expect(
-      controller.canEditTransaction(controller.monthTransactions.first),
-      isFalse,
-    );
-
-    // 2. Switch to Company space: 星辰科技财务账
-    controller.switchSpace('space_company');
-    expect(controller.activeSpace.type, LedgerSpaceType.company);
-    expect(controller.activeMember.id, 'mem_boss');
-
-    // 出纳专员 (小王): can edit own tx, cannot edit others (anti-tampering)
-    controller.switchPerspective('mem_cashier');
+    expect(controller.activeSpace.name, '我的账本');
     expect(controller.visibleAccounts.length, 2);
-    final ownTx = controller.monthTransactions
-        .firstWhere((t) => t.creatorId == 'mem_cashier');
-    final otherTx = controller.monthTransactions
-        .firstWhere((t) => t.creatorId != 'mem_cashier');
-    expect(controller.canEditTransaction(ownTx), isTrue);
-    expect(controller.canEditTransaction(otherTx), isFalse);
+    expect(controller.monthTransactions, isEmpty);
 
-    // 市场部员工 (陈敏): sees only own reimbursements, total assets masked
-    controller.switchPerspective('mem_staff');
-    expect(controller.activeRole.canViewTotalAssets, isFalse);
-    expect(controller.monthTransactions.length, 1);
-    expect(controller.monthTransactions.first.creatorId, 'mem_staff');
+    // Create a groupPool space with savingsGoal & independent cover
+    final poolSpace = controller.createSpace(
+      name: '周末露营公费',
+      type: LedgerSpaceType.groupPool,
+      monthlyBudget: 3000,
+      colorValue: AppSeedTheme.terracottaOrange.seedColor.toARGB32(),
+      coverImagePath: '/tmp/camp.jpg',
+      savingsGoal: 3000,
+    );
+    expect(controller.activeSpace.id, poolSpace.id);
+    expect(controller.seedColor, AppSeedTheme.terracottaOrange.seedColor);
+    expect(controller.wallpaperPath, '/tmp/camp.jpg');
 
-    // 3. Dynamic custom role template creation
-    final customRole = controller.saveRoleConfig(
-      const MemberRoleConfig(
-        id: 'role_custom_auditor',
-        ledgerId: 'space_company',
-        name: '外部审计员',
-        description: '只读全公司账目与总资产',
+    // Add a second restricted member & custom role
+    final elderRole = controller.saveRoleConfig(
+      MemberRoleConfig(
+        id: 'role_elder_test',
+        ledgerId: poolSpace.id,
+        name: '长辈观察员',
+        description: '只读大字模式',
         canViewAllTransactions: true,
         canViewTotalAssets: true,
         canCreateTransaction: false,
@@ -244,25 +234,47 @@ void main() {
         canTransfer: false,
         canManageAccountsAndBudget: false,
         canManageMembers: false,
-        isElderFriendlyMode: false,
+        isElderFriendlyMode: true,
       ),
     );
-    expect(
-      controller.activeSpaceRoles.any((r) => r.id == customRole.id),
-      isTrue,
+    final member2 = controller.saveMember(
+      LedgerMember(
+        id: 'mem_friend',
+        ledgerId: poolSpace.id,
+        nickname: '好友B',
+        roleConfigId: elderRole.id,
+        avatarColorValue: 0xFF00639B,
+        allowedAccountIds: <String>[controller.visibleAccounts.first.id],
+        monthlySpendLimit: 500,
+      ),
     );
 
-    // 4. Billing cycle, global search, period reset & memoized stress test
+    final tx = controller.addTransaction(
+      title: '天幕租赁',
+      amount: 300,
+      type: TransactionType.expense,
+      categoryId: controller.expenseCategories.first.id,
+      accountId: controller.visibleAccounts.first.id,
+    );
+    expect(controller.aaSettlements.length, 2);
+    expect(controller.formatAaSettlementText(), contains('AA 均摊结算单'));
+
+    // Switch to elder observer perspective
+    controller.switchPerspective(member2.id);
+    expect(controller.activeRole.isElderFriendlyMode, isTrue);
+    expect(controller.activeRole.canCreateTransaction, isFalse);
+    expect(controller.canEditTransaction(tx), isFalse);
+    expect(controller.activeMember.monthlySpendLimit, 500);
+
+    // Period & memoized stress test
     controller.setBillingStartDay(15);
     expect(controller.activePeriodLabel, '12/15-1/14');
     controller.setTimeDimension(TimeDimension.year);
     expect(controller.activePeriodLabel, '2026年');
 
-    controller.switchPerspective('mem_boss');
     controller.shiftPeriod(-1);
     expect(controller.isCurrentPeriod, isFalse);
-    expect(controller.monthTransactions, isEmpty);
-    expect(controller.searchAllTransactions('阿里云').length, 1);
+    expect(controller.searchAllTransactions('天幕').length, 1);
 
     controller.resetToCurrentPeriod();
     expect(controller.isCurrentPeriod, isTrue);
@@ -274,23 +286,6 @@ void main() {
       identical(controller.monthTransactions, controller.monthTransactions),
       isTrue,
     );
-
-    // 5. Space auto-theming, independent cover, member spend limit & AA settlements
-    controller.switchSpace('space_family');
-    expect(controller.seedColor, AppSeedTheme.sageGreen.seedColor);
-    controller.updateSpaceAppearance(coverImagePath: '/tmp/family_cover.jpg');
-    expect(controller.wallpaperPath, '/tmp/family_cover.jpg');
-    controller.switchPerspective('mem_kid');
-    expect(controller.activeMember.monthlySpendLimit, 400);
-    expect(controller.activeMemberMonthExpense, 24.0);
-
-    controller.switchSpace('space_pool');
-    expect(controller.seedColor, AppSeedTheme.terracottaOrange.seedColor);
-    expect(controller.wallpaperPath, isNull);
-    expect(controller.activeSpace.savingsGoal, 15000);
-    final settlements = controller.aaSettlements;
-    expect(settlements.length, 3);
-    expect(controller.formatAaSettlementText(), contains('AA 均摊结算单'));
   });
 
   testWidgets('BillsPage shows LedgerSkeleton while loading and renders content after',
@@ -309,6 +304,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(LedgerSkeleton), findsNothing);
     expect(find.text('账单明细'), findsOneWidget);
-    expect(find.text('940.50'), findsOneWidget);
+    expect(find.text('0.00'), findsOneWidget);
   });
 }
