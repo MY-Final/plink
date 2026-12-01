@@ -72,6 +72,29 @@ class MemberStatItem {
   final int count;
 }
 
+/// AA equal-split settlement item for group pool spaces.
+class AaSettlementItem {
+  const AaSettlementItem({
+    required this.memberId,
+    required this.nickname,
+    required this.roleName,
+    required this.avatarColor,
+    required this.paidAmount,
+    required this.fairShare,
+    required this.netBalance,
+  });
+
+  final String memberId;
+  final String nickname;
+  final String roleName;
+  final Color avatarColor;
+  final double paidAmount;
+  final double fairShare;
+
+  /// Positive means should receive back; negative means owes to pool.
+  final double netBalance;
+}
+
 /// Central reactive state controller supporting multi-space isolation, dynamic role templates,
 /// 9-flag atomic permission matrix, account-level isolation, and high-frequency ValueNotifiers.
 class LedgerController extends ChangeNotifier {
@@ -648,6 +671,72 @@ class LedgerController extends ChangeNotifier {
   }
 
   // ---- Space & Perspective Switching ----
+  double get activeMemberMonthExpense => monthTransactions
+      .where(
+        (tx) =>
+            tx.type == TransactionType.expense &&
+            tx.creatorId == activeMember.id,
+      )
+      .fold(0.0, (sum, tx) => sum + tx.amount);
+
+  List<AaSettlementItem> get aaSettlements {
+    final members = activeSpaceMembers;
+    if (members.isEmpty) return const <AaSettlementItem>[];
+    final expenses = monthTransactions
+        .where((tx) => tx.type == TransactionType.expense)
+        .toList(growable: false);
+    final total = expenses.fold(0.0, (sum, tx) => sum + tx.amount);
+    final share = total / members.length;
+
+    final paidByMember = <String, double>{};
+    for (final tx in expenses) {
+      paidByMember[tx.creatorId] =
+          (paidByMember[tx.creatorId] ?? 0.0) + tx.amount;
+    }
+
+    return members.map((m) {
+      final paid = paidByMember[m.id] ?? 0.0;
+      return AaSettlementItem(
+        memberId: m.id,
+        nickname: m.nickname,
+        roleName: roleById(m.roleConfigId).name,
+        avatarColor: m.avatarColor,
+        paidAmount: paid,
+        fairShare: share,
+        netBalance: paid - share,
+      );
+    }).toList(growable: false)
+      ..sort((a, b) => b.netBalance.compareTo(a.netBalance));
+  }
+
+  String formatAaSettlementText() {
+    final items = aaSettlements;
+    final total = monthExpense;
+    final share = items.isEmpty ? 0.0 : total / items.length;
+    final buf = StringBuffer()
+      ..writeln('【${activeSpace.name}】$activePeriodLabel AA 均摊结算单')
+      ..writeln(
+        '总支出 ¥${LedgerFormatters.formatAmount(total)} · ${items.length} 人人均 ¥${LedgerFormatters.formatAmount(share)}',
+      );
+    for (final item in items) {
+      final status = item.netBalance >= 0.01
+          ? '应收回 ¥${LedgerFormatters.formatAmount(item.netBalance)}'
+          : item.netBalance <= -0.01
+              ? '应补交 ¥${LedgerFormatters.formatAmount(item.netBalance.abs())}'
+              : '已结清';
+      buf.writeln(
+        '• ${item.nickname}（垫付 ¥${LedgerFormatters.formatAmount(item.paidAmount)}）→ $status',
+      );
+    }
+    return buf.toString().trim();
+  }
+
+  void _syncSpaceVisualTheme() {
+    final space = activeSpace;
+    seedColorNotifier.value = space.color;
+    wallpaperPathNotifier.value = space.coverImagePath;
+  }
+
   void switchSpace(String spaceId) {
     if (_activeSpaceId == spaceId) return;
     if (!_spaces.any((s) => s.id == spaceId)) return;
@@ -655,7 +744,31 @@ class LedgerController extends ChangeNotifier {
     final members = activeSpaceMembers;
     _activeMemberId = members.first.id;
     _selectedCategoryId = null;
+    _syncSpaceVisualTheme();
     _invalidateMemoCache();
+    notifyListeners();
+    _persistToDisk();
+  }
+
+  void updateSpaceAppearance({
+    String? name,
+    int? colorValue,
+    String? coverImagePath,
+    bool clearCoverImage = false,
+    double? savingsGoal,
+    bool clearSavingsGoal = false,
+  }) {
+    final idx = _spaces.indexWhere((s) => s.id == activeSpace.id);
+    if (idx < 0) return;
+    _spaces[idx] = _spaces[idx].copyWith(
+      name: (name != null && name.trim().isNotEmpty) ? name.trim() : null,
+      colorValue: colorValue,
+      coverImagePath: coverImagePath,
+      clearCoverImage: clearCoverImage,
+      savingsGoal: savingsGoal,
+      clearSavingsGoal: clearSavingsGoal,
+    );
+    _syncSpaceVisualTheme();
     notifyListeners();
     _persistToDisk();
   }
@@ -675,6 +788,8 @@ class LedgerController extends ChangeNotifier {
     required LedgerSpaceType type,
     required double monthlyBudget,
     required int colorValue,
+    String? coverImagePath,
+    double? savingsGoal,
   }) {
     final spaceId = 'space_${DateTime.now().microsecondsSinceEpoch}';
     final space = LedgerSpace(
@@ -684,6 +799,8 @@ class LedgerController extends ChangeNotifier {
       monthlyBudget: monthlyBudget <= 0 ? 5000 : monthlyBudget,
       colorValue: colorValue,
       createdAt: DateTime.now(),
+      coverImagePath: coverImagePath,
+      savingsGoal: (savingsGoal != null && savingsGoal > 0) ? savingsGoal : null,
     );
     _spaces.add(space);
 
@@ -731,6 +848,7 @@ class LedgerController extends ChangeNotifier {
     _activeSpaceId = spaceId;
     _activeMemberId = creator.id;
     _selectedCategoryId = null;
+    _syncSpaceVisualTheme();
     _invalidateMemoCache();
     notifyListeners();
     _persistToDisk();
@@ -1527,7 +1645,7 @@ class LedgerController extends ChangeNotifier {
         name: '温馨大家庭',
         type: LedgerSpaceType.family,
         monthlyBudget: 12000,
-        colorValue: 0xFF3E6846,
+        colorValue: AppSeedTheme.sageGreen.seedColor.toARGB32(),
         createdAt: DateTime(y, m, 1),
       ),
       LedgerSpace(
@@ -1535,7 +1653,7 @@ class LedgerController extends ChangeNotifier {
         name: '星辰科技财务账',
         type: LedgerSpaceType.company,
         monthlyBudget: 80000,
-        colorValue: 0xFF284EA7,
+        colorValue: AppSeedTheme.seaSaltIndigo.seedColor.toARGB32(),
         createdAt: DateTime(y, m, 1),
       ),
       LedgerSpace(
@@ -1543,8 +1661,9 @@ class LedgerController extends ChangeNotifier {
         name: '川西自驾集体公费',
         type: LedgerSpaceType.groupPool,
         monthlyBudget: 15000,
-        colorValue: 0xFF9E421B,
+        colorValue: AppSeedTheme.terracottaOrange.seedColor.toARGB32(),
         createdAt: DateTime(y, m, 1),
+        savingsGoal: 15000,
       ),
     ];
 
@@ -1874,6 +1993,7 @@ class LedgerController extends ChangeNotifier {
         roleConfigId: 'role_fam_kid',
         avatarColorValue: 0xFF9C2955,
         allowedAccountIds: <String>['acc_fam_pocket'],
+        monthlySpendLimit: 400,
       ),
 
       // Company Members
@@ -1921,6 +2041,7 @@ class LedgerController extends ChangeNotifier {
         roleConfigId: 'role_com_staff',
         avatarColorValue: 0xFF9E421B,
         allowedAccountIds: <String>['acc_com_reimburse'],
+        monthlySpendLimit: 3000,
       ),
 
       // Group Pool Members

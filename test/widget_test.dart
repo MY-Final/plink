@@ -274,6 +274,23 @@ void main() {
       identical(controller.monthTransactions, controller.monthTransactions),
       isTrue,
     );
+
+    // 5. Space auto-theming, independent cover, member spend limit & AA settlements
+    controller.switchSpace('space_family');
+    expect(controller.seedColor, AppSeedTheme.sageGreen.seedColor);
+    controller.updateSpaceAppearance(coverImagePath: '/tmp/family_cover.jpg');
+    expect(controller.wallpaperPath, '/tmp/family_cover.jpg');
+    controller.switchPerspective('mem_kid');
+    expect(controller.activeMember.monthlySpendLimit, 400);
+    expect(controller.activeMemberMonthExpense, 24.0);
+
+    controller.switchSpace('space_pool');
+    expect(controller.seedColor, AppSeedTheme.terracottaOrange.seedColor);
+    expect(controller.wallpaperPath, isNull);
+    expect(controller.activeSpace.savingsGoal, 15000);
+    final settlements = controller.aaSettlements;
+    expect(settlements.length, 3);
+    expect(controller.formatAaSettlementText(), contains('AA 均摊结算单'));
   });
 
   testWidgets('BillsPage shows LedgerSkeleton while loading and renders content after',

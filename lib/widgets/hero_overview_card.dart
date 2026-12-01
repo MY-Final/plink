@@ -33,6 +33,10 @@ class HeroOverviewCard extends StatelessWidget {
     final isOverBudget = ratio > 1.0;
     final isNearBudget = !isOverBudget && ratio >= 0.8;
     final overAmount = expense - budget;
+    final memberLimit = controller.activeMember.monthlySpendLimit;
+    final memberSpent = controller.activeMemberMonthExpense;
+    final savingsGoal = controller.activeSpace.savingsGoal;
+    final currentPoolBalance = controller.totalNetWorth;
 
     return RepaintBoundary(
       child: DecoratedBox(
@@ -229,9 +233,122 @@ class HeroOverviewCard extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (memberLimit != null && memberLimit > 0) ...[
+                  const SizedBox(height: 12),
+                  _InlineGoalBar(
+                    icon: LucideIcons.gauge,
+                    title: '我的本月额度',
+                    current: memberSpent,
+                    target: memberLimit,
+                    privacyMode: privacy,
+                    isLimitBar: true,
+                  ),
+                ],
+                if (savingsGoal != null &&
+                    savingsGoal > 0 &&
+                    role.canViewTotalAssets) ...[
+                  const SizedBox(height: 12),
+                  _InlineGoalBar(
+                    icon: LucideIcons.sparkles,
+                    title: '心愿 / 资金池目标',
+                    current: currentPoolBalance,
+                    target: savingsGoal,
+                    privacyMode: privacy,
+                    isLimitBar: false,
+                  ),
+                ],
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InlineGoalBar extends StatelessWidget {
+  const _InlineGoalBar({
+    required this.icon,
+    required this.title,
+    required this.current,
+    required this.target,
+    required this.privacyMode,
+    required this.isLimitBar,
+  });
+
+  final IconData icon;
+  final String title;
+  final double current;
+  final double target;
+  final bool privacyMode;
+  final bool isLimitBar;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final ratio = target <= 0 ? 0.0 : (current / target);
+    final isOver = isLimitBar && ratio > 1.0;
+    final isReached = !isLimitBar && ratio >= 1.0;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLowest.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 14,
+                  color: isOver
+                      ? colorScheme.error
+                      : colorScheme.onPrimaryContainer,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: colorScheme.onSurface,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  privacyMode
+                      ? '¥**** / ¥****'
+                      : '¥${LedgerFormatters.formatAmount(current, includeDecimals: false)} / ¥${LedgerFormatters.formatAmount(target, includeDecimals: false)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: isOver
+                        ? colorScheme.error
+                        : isReached
+                            ? const Color(0xFF146C2E)
+                            : colorScheme.onSurfaceVariant,
+                  ).merge(AppTheme.tabularStyle),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            LinearProgressIndicator(
+              value: privacyMode ? 0.0 : ratio.clamp(0.0, 1.0),
+              minHeight: 5,
+              borderRadius: BorderRadius.circular(5),
+              backgroundColor: colorScheme.surfaceContainerHigh,
+              valueColor: AlwaysStoppedAnimation<Color>(
+                isOver
+                    ? colorScheme.error
+                    : isReached
+                        ? const Color(0xFF146C2E)
+                        : colorScheme.primary,
+              ),
+            ),
+          ],
         ),
       ),
     );

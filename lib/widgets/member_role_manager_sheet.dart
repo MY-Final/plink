@@ -945,6 +945,7 @@ class _MemberEditorForm extends StatefulWidget {
 
 class _MemberEditorFormState extends State<_MemberEditorForm> {
   late final TextEditingController _nameController;
+  late final TextEditingController _limitController;
   late final ValueNotifier<String> _roleId;
   late final ValueNotifier<List<String>> _allowedAccountIds;
 
@@ -953,6 +954,11 @@ class _MemberEditorFormState extends State<_MemberEditorForm> {
     super.initState();
     final e = widget.existing;
     _nameController = TextEditingController(text: e?.nickname ?? '');
+    _limitController = TextEditingController(
+      text: e?.monthlySpendLimit != null && e!.monthlySpendLimit! > 0
+          ? e.monthlySpendLimit!.toStringAsFixed(0)
+          : '',
+    );
     _roleId = ValueNotifier<String>(
       e?.roleConfigId ?? widget.controller.activeSpaceRoles.first.id,
     );
@@ -968,6 +974,7 @@ class _MemberEditorFormState extends State<_MemberEditorForm> {
   @override
   void dispose() {
     _nameController.dispose();
+    _limitController.dispose();
     _roleId.dispose();
     _allowedAccountIds.dispose();
     super.dispose();
@@ -977,6 +984,7 @@ class _MemberEditorFormState extends State<_MemberEditorForm> {
     final nickname = _nameController.text.trim();
     if (nickname.isEmpty) return;
     final e = widget.existing;
+    final limitVal = double.tryParse(_limitController.text.trim());
     widget.controller.saveMember(
       LedgerMember(
         id: e?.id ?? 'mem_${DateTime.now().microsecondsSinceEpoch}',
@@ -985,6 +993,8 @@ class _MemberEditorFormState extends State<_MemberEditorForm> {
         roleConfigId: _roleId.value,
         avatarColorValue: e?.avatarColorValue ?? 0xFF00639B,
         allowedAccountIds: _allowedAccountIds.value,
+        monthlySpendLimit:
+            (limitVal != null && limitVal > 0) ? limitVal : null,
       ),
     );
     widget.onSaved();
@@ -1002,13 +1012,37 @@ class _MemberEditorFormState extends State<_MemberEditorForm> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextField(
-            controller: _nameController,
-            decoration: const InputDecoration(
-              labelText: '成员昵称',
-              hintText: '例如：表姐、实习会计',
-              border: OutlineInputBorder(),
-            ),
+          Row(
+            children: [
+              Expanded(
+                flex: 5,
+                child: TextField(
+                  controller: _nameController,
+                  decoration: const InputDecoration(
+                    labelText: '成员昵称',
+                    hintText: '如：弟弟',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 6,
+                child: TextField(
+                  controller: _limitController,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                    labelText: '月度限额(可选)',
+                    hintText: '不限留空',
+                    prefixText: '¥ ',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
           Text(

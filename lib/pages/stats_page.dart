@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../models/ledger_space_model.dart';
 import '../models/transaction_model.dart';
 import '../models/transaction_type.dart';
 import '../state/ledger_controller.dart';
@@ -534,6 +535,18 @@ class _StatsPageState extends State<StatsPage>
                 ),
               ),
             ),
+            if (widget.controller.activeSpace.type ==
+                    LedgerSpaceType.groupPool &&
+                widget.controller.activeRole.canViewAllTransactions)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+                sliver: SliverToBoxAdapter(
+                  child: _AaSettlementCard(
+                    controller: widget.controller,
+                    privacyMode: privacy,
+                  ),
+                ),
+              ),
           ],
         ),
         );
@@ -963,6 +976,168 @@ class _MemberBreakdownRow extends StatelessWidget {
                 borderRadius: BorderRadius.circular(6),
                 backgroundColor: colorScheme.surfaceContainerHigh,
                 valueColor: AlwaysStoppedAnimation<Color>(item.avatarColor),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AaSettlementCard extends StatelessWidget {
+  const _AaSettlementCard({
+    required this.controller,
+    required this.privacyMode,
+  });
+
+  final LedgerController controller;
+  final bool privacyMode;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final items = controller.aaSettlements;
+    final total = controller.monthExpense;
+    final share = items.isEmpty ? 0.0 : total / items.length;
+
+    return RepaintBoundary(
+      child: DecoratedBox(
+        decoration: AppTheme.cardDecoration(colorScheme, radius: 24),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'AA 公费均摊结算单',
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          privacyMode
+                              ? '${items.length} 人人均 ¥****'
+                              : '${items.length} 人人均 ¥${LedgerFormatters.formatAmount(share)}',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: colorScheme.onSurfaceVariant,
+                          ).merge(AppTheme.tabularStyle),
+                        ),
+                      ],
+                    ),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: () async {
+                      HapticFeedback.selectionClick();
+                      await Clipboard.setData(
+                        ClipboardData(text: controller.formatAaSettlementText()),
+                      );
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          const SnackBar(content: Text('已复制 AA 结算单到剪贴板')),
+                        );
+                    },
+                    style: FilledButton.styleFrom(
+                      elevation: 0,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: const Icon(LucideIcons.copy, size: 14),
+                    label: const Text('复制账单'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: items.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 10),
+                itemBuilder: (context, index) {
+                  final item = items[index];
+                  final isReceive = item.netBalance >= 0.01;
+                  final isPay = item.netBalance <= -0.01;
+                  final badgeColor = isReceive
+                      ? const Color(0xFF146C2E)
+                      : isPay
+                          ? colorScheme.error
+                          : colorScheme.onSurfaceVariant;
+                  final statusText = privacyMode
+                      ? '****'
+                      : isReceive
+                          ? '应收回 ¥${LedgerFormatters.formatAmount(item.netBalance)}'
+                          : isPay
+                              ? '应补交 ¥${LedgerFormatters.formatAmount(item.netBalance.abs())}'
+                              : '已结清';
+
+                  return Row(
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: item.avatarColor.withValues(alpha: 0.16),
+                          shape: BoxShape.circle,
+                        ),
+                        child: SizedBox(
+                          width: 32,
+                          height: 32,
+                          child: Center(
+                            child: Text(
+                              item.nickname.characters.first,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: item.avatarColor,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${item.nickname} · ${item.roleName}',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                                color: colorScheme.onSurface,
+                              ),
+                            ),
+                            Text(
+                              privacyMode
+                                  ? '已垫付 ¥****'
+                                  : '已垫付 ¥${LedgerFormatters.formatAmount(item.paidAmount)}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: colorScheme.onSurfaceVariant,
+                              ).merge(AppTheme.tabularStyle),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        statusText,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: badgeColor,
+                        ).merge(AppTheme.tabularStyle),
+                      ),
+                    ],
+                  );
+                },
               ),
             ],
           ),

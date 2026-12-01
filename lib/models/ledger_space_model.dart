@@ -44,6 +44,8 @@ class LedgerSpace {
     required this.monthlyBudget,
     required this.colorValue,
     required this.createdAt,
+    this.coverImagePath,
+    this.savingsGoal,
   });
 
   final String id;
@@ -52,6 +54,8 @@ class LedgerSpace {
   final double monthlyBudget;
   final int colorValue;
   final DateTime createdAt;
+  final String? coverImagePath;
+  final double? savingsGoal;
 
   Color get color => Color(colorValue);
 
@@ -62,6 +66,10 @@ class LedgerSpace {
     double? monthlyBudget,
     int? colorValue,
     DateTime? createdAt,
+    String? coverImagePath,
+    bool clearCoverImage = false,
+    double? savingsGoal,
+    bool clearSavingsGoal = false,
   }) {
     return LedgerSpace(
       id: id ?? this.id,
@@ -70,6 +78,9 @@ class LedgerSpace {
       monthlyBudget: monthlyBudget ?? this.monthlyBudget,
       colorValue: colorValue ?? this.colorValue,
       createdAt: createdAt ?? this.createdAt,
+      coverImagePath:
+          clearCoverImage ? null : (coverImagePath ?? this.coverImagePath),
+      savingsGoal: clearSavingsGoal ? null : (savingsGoal ?? this.savingsGoal),
     );
   }
 
@@ -80,6 +91,8 @@ class LedgerSpace {
         'monthlyBudget': monthlyBudget,
         'colorValue': colorValue,
         'createdAt': createdAt.toIso8601String(),
+        'coverImagePath': coverImagePath,
+        'savingsGoal': savingsGoal,
       };
 
   factory LedgerSpace.fromJson(Map<String, dynamic> json) {
@@ -90,6 +103,8 @@ class LedgerSpace {
       monthlyBudget: (json['monthlyBudget'] as num).toDouble(),
       colorValue: json['colorValue'] as int? ?? 0xFF3E6846,
       createdAt: DateTime.parse(json['createdAt'] as String),
+      coverImagePath: json['coverImagePath'] as String?,
+      savingsGoal: (json['savingsGoal'] as num?)?.toDouble(),
     );
   }
 }
@@ -218,7 +233,7 @@ class MemberRoleConfig {
   }
 }
 
-/// Space member binding a user identity to a role template and an explicit list of authorized account IDs.
+/// Space member binding a user identity to a role template, authorized account IDs, and optional spend limit.
 class LedgerMember {
   const LedgerMember({
     required this.id,
@@ -227,6 +242,7 @@ class LedgerMember {
     required this.roleConfigId,
     required this.avatarColorValue,
     required this.allowedAccountIds,
+    this.monthlySpendLimit,
   });
 
   final String id;
@@ -235,6 +251,7 @@ class LedgerMember {
   final String roleConfigId;
   final int avatarColorValue;
   final List<String> allowedAccountIds;
+  final double? monthlySpendLimit;
 
   Color get avatarColor => Color(avatarColorValue);
 
@@ -245,6 +262,8 @@ class LedgerMember {
     String? roleConfigId,
     int? avatarColorValue,
     List<String>? allowedAccountIds,
+    double? monthlySpendLimit,
+    bool clearMonthlySpendLimit = false,
   }) {
     return LedgerMember(
       id: id ?? this.id,
@@ -253,6 +272,9 @@ class LedgerMember {
       roleConfigId: roleConfigId ?? this.roleConfigId,
       avatarColorValue: avatarColorValue ?? this.avatarColorValue,
       allowedAccountIds: allowedAccountIds ?? this.allowedAccountIds,
+      monthlySpendLimit: clearMonthlySpendLimit
+          ? null
+          : (monthlySpendLimit ?? this.monthlySpendLimit),
     );
   }
 
@@ -263,6 +285,7 @@ class LedgerMember {
         'roleConfigId': roleConfigId,
         'avatarColorValue': avatarColorValue,
         'allowedAccountIds': allowedAccountIds,
+        'monthlySpendLimit': monthlySpendLimit,
       };
 
   factory LedgerMember.fromJson(Map<String, dynamic> json) {
@@ -275,6 +298,7 @@ class LedgerMember {
       allowedAccountIds: (json['allowedAccountIds'] as List<dynamic>? ?? [])
           .map((e) => e as String)
           .toList(),
+      monthlySpendLimit: (json['monthlySpendLimit'] as num?)?.toDouble(),
     );
   }
 }
