@@ -43,3 +43,39 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# ================= 通用忽略规则 =================
+
+# 系统文件
+Thumbs.db
+ehthumbs.db
+desktop.ini
+*.lnk
+
+# 编辑器与 IDE
+.fleet/
+.vscode/
+*.code-workspace
+
+# 环境变量与密钥（绝不能提交）
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.p8
+*.key
+secret*.json
+pubspec_overrides.yaml
+
+# 构建缓存与产物
+.gradle/
+**/.gradle/
+captures/
+*.hprof
+
+# 临时文件
+*.tmp
+*.bak
+*.orig
+*~
