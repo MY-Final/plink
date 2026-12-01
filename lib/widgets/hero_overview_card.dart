@@ -119,14 +119,23 @@ class HeroOverviewCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      privacy ? '****' : LedgerFormatters.formatAmount(expense),
-                      style: TextStyle(
-                        fontSize: 37,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: -0.5,
-                        color: colorScheme.onPrimaryContainer,
-                      ).merge(AppTheme.tabularStyle),
+                    TweenAnimationBuilder<double>(
+                      tween: Tween<double>(end: expense),
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, animatedExpense, _) {
+                        return Text(
+                          privacy
+                              ? '****'
+                              : LedgerFormatters.formatAmount(animatedExpense),
+                          style: TextStyle(
+                            fontSize: 37,
+                            fontWeight: FontWeight.w500,
+                            letterSpacing: -0.5,
+                            color: colorScheme.onPrimaryContainer,
+                          ).merge(AppTheme.tabularStyle),
+                        );
+                      },
                     ),
                   ],
                 ),

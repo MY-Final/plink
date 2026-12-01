@@ -114,6 +114,30 @@ class LedgerTopBar extends StatelessWidget {
               );
             },
           ),
+          ListenableBuilder(
+            listenable: controller,
+            builder: (context, _) {
+              if (controller.isCurrentPeriod) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: ActionChip(
+                  label: const Text('回本期'),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    controller.resetToCurrentPeriod();
+                  },
+                  backgroundColor: colorScheme.secondaryContainer,
+                  side: BorderSide.none,
+                  labelStyle: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: colorScheme.onSecondaryContainer,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                ),
+              );
+            },
+          ),
           const Spacer(),
           IconButton(
             onPressed: onOpenSearch,

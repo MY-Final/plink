@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../models/transaction_model.dart';
@@ -46,9 +47,22 @@ class _GlobalSearchContent extends StatefulWidget {
 class _GlobalSearchContentState extends State<_GlobalSearchContent> {
   final TextEditingController _searchController = TextEditingController();
   final ValueNotifier<String> _query = ValueNotifier<String>('');
+  Timer? _debounceTimer;
+
+  void _onSearchChanged(String val) {
+    _debounceTimer?.cancel();
+    if (val.isEmpty) {
+      _query.value = '';
+      return;
+    }
+    _debounceTimer = Timer(const Duration(milliseconds: 120), () {
+      _query.value = val;
+    });
+  }
 
   @override
   void dispose() {
+    _debounceTimer?.cancel();
     _searchController.dispose();
     _query.dispose();
     super.dispose();
@@ -68,7 +82,7 @@ class _GlobalSearchContentState extends State<_GlobalSearchContent> {
               return TextField(
                 controller: _searchController,
                 autofocus: true,
-                onChanged: (val) => _query.value = val,
+                onChanged: _onSearchChanged,
                 decoration: InputDecoration(
                   hintText: '搜索全历史备注、分类、账户或金额...',
                   prefixIcon: Icon(
@@ -79,6 +93,7 @@ class _GlobalSearchContentState extends State<_GlobalSearchContent> {
                   suffixIcon: query.isNotEmpty
                       ? IconButton(
                           onPressed: () {
+                            _debounceTimer?.cancel();
                             _searchController.clear();
                             _query.value = '';
                           },

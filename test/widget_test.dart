@@ -12,6 +12,7 @@ import 'package:plink/pages/stats_page.dart';
 import 'package:plink/state/ledger_controller.dart';
 import 'package:plink/theme/app_theme.dart';
 import 'package:plink/widgets/common/app_bottom_sheet.dart';
+import 'package:plink/widgets/ledger_skeleton.dart';
 
 void main() {
   testWidgets('Plink ledger displays preset data and privacy toggle',
@@ -258,5 +259,35 @@ void main() {
     expect(controller.verifyLockSecret('2580'), isTrue);
     controller.disableLock();
     expect(controller.lockType, AppLockType.none);
+
+    // Current period indicator & resetToCurrentPeriod
+    expect(controller.isCurrentPeriod, isFalse);
+    controller.resetToCurrentPeriod();
+    expect(controller.isCurrentPeriod, isTrue);
+
+    // Stress test generator & memoized caching
+    final beforeCount = controller.searchAllTransactions('').length;
+    controller.generateStressTestTransactions(count: 100);
+    expect(controller.searchAllTransactions('').length, beforeCount + 100);
+    expect(identical(controller.monthTransactions, controller.monthTransactions), isTrue);
+  });
+
+  testWidgets('BillsPage shows LedgerSkeleton while loading and renders content after',
+      (WidgetTester tester) async {
+    final controller = LedgerController(
+      referenceDate: DateTime(2026, 12, 15, 12, 30),
+      enablePersistence: false,
+    );
+    controller.isLoadingNotifier.value = true;
+    await tester.pumpWidget(PlinkLedgerApp(controller: controller));
+    await tester.pump();
+    expect(find.byType(LedgerSkeleton), findsOneWidget);
+
+    controller.isLoadingNotifier.value = false;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.byType(LedgerSkeleton), findsNothing);
+    expect(find.text('账单明细'), findsOneWidget);
+    expect(find.text('197.00'), findsOneWidget);
   });
 }

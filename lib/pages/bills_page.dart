@@ -5,6 +5,7 @@ import '../state/ledger_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_filter_bar.dart';
 import '../widgets/hero_overview_card.dart';
+import '../widgets/ledger_skeleton.dart';
 import '../widgets/transaction_group_card.dart';
 
 /// Primary Bills tab kept alive across navigation switches and rendered lazily via CustomScrollView + SliverList.builder.
@@ -14,11 +15,15 @@ class BillsPage extends StatefulWidget {
     required this.controller,
     required this.onEditBudget,
     required this.onEditTransaction,
+    this.onRepeatTransaction,
+    this.scrollController,
   });
 
   final LedgerController controller;
   final VoidCallback onEditBudget;
   final ValueChanged<TransactionModel> onEditTransaction;
+  final ValueChanged<TransactionModel>? onRepeatTransaction;
+  final ScrollController? scrollController;
 
   @override
   State<BillsPage> createState() => _BillsPageState();
@@ -54,8 +59,14 @@ class _BillsPageState extends State<BillsPage>
       listenable: widget.controller,
       builder: (context, _) {
         final groups = widget.controller.groupedTransactions;
-        return CustomScrollView(
-          slivers: [
+        return AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          child: widget.controller.isLoading
+              ? const LedgerSkeleton(key: ValueKey('bills_skeleton'))
+              : CustomScrollView(
+                  key: const ValueKey('bills_content'),
+                  controller: widget.scrollController,
+                  slivers: [
             const SliverToBoxAdapter(child: SizedBox(height: 6)),
             SliverToBoxAdapter(
               child: Padding(
@@ -174,6 +185,7 @@ class _BillsPageState extends State<BillsPage>
                         controller: widget.controller,
                         onEditTransaction: widget.onEditTransaction,
                         onDeleteTransaction: (tx) => _handleDelete(context, tx),
+                        onRepeatTransaction: widget.onRepeatTransaction,
                       ),
                     );
                   },
@@ -181,6 +193,7 @@ class _BillsPageState extends State<BillsPage>
               ),
             const SliverToBoxAdapter(child: SizedBox(height: 100)),
           ],
+        ),
         );
       },
     );

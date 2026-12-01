@@ -171,10 +171,44 @@ class _CategoryManagerSheetContentState
                                 ),
                                 if (category.isCustom)
                                   IconButton(
-                                    onPressed: () {
+                                    onPressed: () async {
                                       HapticFeedback.selectionClick();
-                                      widget.controller
-                                          .deleteCustomCategory(category.id);
+                                      final confirmed = await showDialog<bool>(
+                                        context: context,
+                                        barrierColor:
+                                            Colors.black.withValues(alpha: 0.45),
+                                        builder: (dialogContext) => AlertDialog(
+                                          elevation: 0,
+                                          title: const Text('删除自定义分类'),
+                                          content: Text(
+                                            '确定删除「${category.name}」吗？该分类下的历史账单将保留但显示为默认图标。',
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () =>
+                                                  Navigator.of(dialogContext)
+                                                      .pop(false),
+                                              child: const Text('取消'),
+                                            ),
+                                            FilledButton(
+                                              style: FilledButton.styleFrom(
+                                                backgroundColor:
+                                                    colorScheme.error,
+                                                foregroundColor:
+                                                    colorScheme.onError,
+                                              ),
+                                              onPressed: () =>
+                                                  Navigator.of(dialogContext)
+                                                      .pop(true),
+                                              child: const Text('删除'),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                      if (confirmed == true) {
+                                        widget.controller
+                                            .deleteCustomCategory(category.id);
+                                      }
                                     },
                                     tooltip: '删除自定义分类',
                                     icon: Icon(

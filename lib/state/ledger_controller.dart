@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/account_model.dart';
@@ -35,6 +37,10 @@ class CategoryStatItem {
   final double amount;
   final double ratio;
   final int count;
+}
+
+Map<String, dynamic> _decodeBackupPayload(String raw) {
+  return jsonDecode(raw) as Map<String, dynamic>;
 }
 
 /// Central reactive store with local JSON persistence, full transaction CRUD,
@@ -77,6 +83,7 @@ class LedgerController extends ChangeNotifier {
   final DateTime _now;
   final bool enablePersistence;
 
+  final ValueNotifier<bool> isLoadingNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<Color> seedColorNotifier =
       ValueNotifier<Color>(AppSeedTheme.seaSaltIndigo.seedColor);
   final ValueNotifier<ThemeMode> themeModeNotifier =
@@ -107,6 +114,19 @@ class LedgerController extends ChangeNotifier {
   late List<AccountModel> _accounts;
   late List<TransactionModel> _transactions;
 
+  // Memoization cache keyed by _dataVersion + period/filter signature
+  int _dataVersion = 0;
+  String? _cachedPeriodKey;
+  List<TransactionModel>? _cachedPeriodTransactions;
+  String? _cachedGroupKey;
+  List<TransactionGroup>? _cachedGroupedTransactions;
+  String? _cachedBreakdownKey;
+  final Map<TransactionType, List<CategoryStatItem>> _cachedBreakdowns =
+      <TransactionType, List<CategoryStatItem>>{};
+  int _lastLoadDurationMs = 0;
+
+  bool get isLoading => isLoadingNotifier.value;
+  int get lastLoadDurationMs => _lastLoadDurationMs;
   DateTime get now => _now;
   Color get seedColor => seedColorNotifier.value;
   String get seedColorLabel => AppTheme.seedThemeName(seedColorNotifier.value);
@@ -164,8 +184,19 @@ class LedgerController extends ChangeNotifier {
 
   int get totalCategoryCount => _categories.length;
 
+  void _invalidateMemoCache() {
+    _dataVersion++;
+    _cachedPeriodKey = null;
+    _cachedPeriodTransactions = null;
+    _cachedGroupKey = null;
+    _cachedGroupedTransactions = null;
+    _cachedBreakdownKey = null;
+    _cachedBreakdowns.clear();
+  }
+
   @override
   void dispose() {
+    isLoadingNotifier.dispose();
     seedColorNotifier.dispose();
     themeModeNotifier.dispose();
     privacyModeNotifier.dispose();
@@ -176,17 +207,28 @@ class LedgerController extends ChangeNotifier {
 
   Future<void> loadFromDisk() async {
     if (!enablePersistence) return;
+    isLoadingNotifier.value = true;
+    final stopwatch = Stopwatch()..start();
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_storageKey);
-      if (raw == null || raw.isEmpty) return;
-      _applyBackupMap(jsonDecode(raw) as Map<String, dynamic>);
-      if (_lockType != AppLockType.none) {
-        _isLocked = true;
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = raw.length > 32768
+            ? await compute(_decodeBackupPayload, raw)
+            : _decodeBackupPayload(raw);
+        _applyBackupMap(decoded);
+        if (_lockType != AppLockType.none) {
+          _isLocked = true;
+        }
+        _invalidateMemoCache();
       }
-      notifyListeners();
     } catch (_) {
       // Keep defaults if persisted JSON is unavailable or corrupted.
+    } finally {
+      stopwatch.stop();
+      _lastLoadDurationMs = stopwatch.elapsedMilliseconds;
+      isLoadingNotifier.value = false;
+      notifyListeners();
     }
   }
 
@@ -235,6 +277,7 @@ class LedgerController extends ChangeNotifier {
       if (decoded is! Map<String, dynamic>) return false;
       final ok = _applyBackupMap(decoded);
       if (!ok) return false;
+      _invalidateMemoCache();
       notifyListeners();
       _scheduleSave();
       return true;
@@ -640,13 +683,31 @@ class LedgerController extends ChangeNotifier {
 
   List<TransactionModel> get monthTransactions {
     final range = activePeriodRange;
+    final key =
+        '$_dataVersion:${range.start.microsecondsSinceEpoch}:${range.end.microsecondsSinceEpoch}';
+    if (_cachedPeriodKey == key && _cachedPeriodTransactions != null) {
+      return _cachedPeriodTransactions!;
+    }
     final list = _transactions
         .where((tx) =>
             !tx.dateTime.isBefore(range.start) &&
             !tx.dateTime.isAfter(range.end))
         .toList();
     list.sort((a, b) => b.dateTime.compareTo(a.dateTime));
-    return list;
+    _cachedPeriodKey = key;
+    _cachedPeriodTransactions = List.unmodifiable(list);
+    return _cachedPeriodTransactions!;
+  }
+
+  bool get isCurrentPeriod {
+    final range = activePeriodRange;
+    final today = DateTime(_now.year, _now.month, _now.day, 12, 0);
+    return !today.isBefore(range.start) && !today.isAfter(range.end);
+  }
+
+  void resetToCurrentPeriod() {
+    _anchorDate = DateTime(_now.year, _now.month, _now.day);
+    notifyListeners();
   }
 
   List<TransactionModel> get filteredTransactions {
@@ -697,6 +758,12 @@ class LedgerController extends ChangeNotifier {
   }
 
   List<TransactionGroup> get groupedTransactions {
+    final range = activePeriodRange;
+    final key =
+        '$_dataVersion:${range.start.microsecondsSinceEpoch}:$_selectedCategoryId';
+    if (_cachedGroupKey == key && _cachedGroupedTransactions != null) {
+      return _cachedGroupedTransactions!;
+    }
     final Map<DateTime, List<TransactionModel>> map = {};
     for (final tx in filteredTransactions) {
       final dayKey =
@@ -705,7 +772,7 @@ class LedgerController extends ChangeNotifier {
     }
 
     final sortedKeys = map.keys.toList()..sort((a, b) => b.compareTo(a));
-    return sortedKeys.map((day) {
+    final result = sortedKeys.map((day) {
       final items = map[day]!;
       double net = 0.0;
       for (final item in items) {
@@ -721,6 +788,9 @@ class LedgerController extends ChangeNotifier {
         netAmount: net,
       );
     }).toList(growable: false);
+    _cachedGroupKey = key;
+    _cachedGroupedTransactions = result;
+    return result;
   }
 
   double get monthExpense {
@@ -743,10 +813,23 @@ class LedgerController extends ChangeNotifier {
       _monthlyBudget <= 0 ? 0.0 : monthExpense / _monthlyBudget;
 
   List<CategoryStatItem> categoryBreakdown(TransactionType type) {
+    final range = activePeriodRange;
+    final key =
+        '$_dataVersion:${range.start.microsecondsSinceEpoch}:${range.end.microsecondsSinceEpoch}';
+    if (_cachedBreakdownKey != key) {
+      _cachedBreakdownKey = key;
+      _cachedBreakdowns.clear();
+    }
+    final cached = _cachedBreakdowns[type];
+    if (cached != null) return cached;
+
     final matching =
         monthTransactions.where((tx) => tx.type == type).toList();
     final total = matching.fold(0.0, (sum, tx) => sum + tx.amount);
-    if (total <= 0) return const [];
+    if (total <= 0) {
+      _cachedBreakdowns[type] = const [];
+      return const [];
+    }
 
     final Map<String, double> totalsByCategory = {};
     final Map<String, int> countsByCategory = {};
@@ -773,7 +856,9 @@ class LedgerController extends ChangeNotifier {
     }).toList();
 
     items.sort((a, b) => b.amount.compareTo(a.amount));
-    return items;
+    final frozen = List<CategoryStatItem>.unmodifiable(items);
+    _cachedBreakdowns[type] = frozen;
+    return frozen;
   }
 
   List<CategoryStatItem> get expenseCategoryBreakdown =>
@@ -950,6 +1035,12 @@ class LedgerController extends ChangeNotifier {
     return ok;
   }
 
+  void lock() {
+    if (_lockType == AppLockType.none || _isLocked) return;
+    _isLocked = true;
+    notifyListeners();
+  }
+
   void unlock() {
     if (!_isLocked) return;
     _isLocked = false;
@@ -972,6 +1063,7 @@ class LedgerController extends ChangeNotifier {
       isCustom: true,
     );
     _categories = <CategoryModel>[..._categories, category];
+    _invalidateMemoCache();
     notifyListeners();
     _scheduleSave();
     return category;
@@ -1000,6 +1092,7 @@ class LedgerController extends ChangeNotifier {
       _selectedCategoryId = null;
     }
 
+    _invalidateMemoCache();
     notifyListeners();
     _scheduleSave();
     return true;
@@ -1091,6 +1184,7 @@ class LedgerController extends ChangeNotifier {
     _transactions = <TransactionModel>[tx, ..._transactions];
     _applyTransactionEffect(tx, sign: 1);
     _anchorDate = DateTime(tx.dateTime.year, tx.dateTime.month, tx.dateTime.day);
+    _invalidateMemoCache();
     notifyListeners();
     _scheduleSave();
     return tx;
@@ -1129,6 +1223,7 @@ class LedgerController extends ChangeNotifier {
       normalized.dateTime.month,
       normalized.dateTime.day,
     );
+    _invalidateMemoCache();
     notifyListeners();
     _scheduleSave();
     return normalized;
@@ -1140,6 +1235,7 @@ class LedgerController extends ChangeNotifier {
     final removed = _transactions[index];
     _transactions = List<TransactionModel>.from(_transactions)..removeAt(index);
     _applyTransactionEffect(removed, sign: -1);
+    _invalidateMemoCache();
     notifyListeners();
     _scheduleSave();
     return removed;
@@ -1149,6 +1245,7 @@ class LedgerController extends ChangeNotifier {
     if (_transactions.any((item) => item.id == tx.id)) return;
     _transactions = <TransactionModel>[tx, ..._transactions];
     _applyTransactionEffect(tx, sign: 1);
+    _invalidateMemoCache();
     notifyListeners();
     _scheduleSave();
   }
@@ -1197,6 +1294,55 @@ class LedgerController extends ChangeNotifier {
     _selectedCategoryId = null;
     _monthlyBudget = 3000.0;
     _initDefaults();
+    _invalidateMemoCache();
+    notifyListeners();
+    _scheduleSave();
+  }
+
+  /// Generates [count] realistic transactions across recent months for 120fps & search stress testing.
+  void generateStressTestTransactions({int count = 1000}) {
+    final rng = math.Random(42);
+    final expCats = expenseCategories;
+    final incCats = incomeCategories;
+    final accs = _accounts;
+    final generated = <TransactionModel>[];
+
+    for (int i = 0; i < count; i++) {
+      final isIncome = i % 14 == 0;
+      final type = isIncome ? TransactionType.income : TransactionType.expense;
+      final cat = isIncome
+          ? incCats[rng.nextInt(incCats.length)]
+          : expCats[rng.nextInt(expCats.length)];
+      final acc = accs[rng.nextInt(accs.length)];
+      final daysAgo = rng.nextInt(365);
+      final dt = _now.subtract(
+        Duration(
+          days: daysAgo,
+          hours: rng.nextInt(14),
+          minutes: rng.nextInt(60),
+        ),
+      );
+      final amount = isIncome
+          ? (800 + rng.nextInt(5000)).toDouble()
+          : (6 + rng.nextInt(260) + rng.nextDouble()).clamp(1.0, 999.0);
+      final notes = _defaultNoteSuggestions[cat.id] ?? <String>[cat.name];
+      final note = notes[rng.nextInt(notes.length)];
+
+      generated.add(
+        TransactionModel(
+          id: 'tx_stress_${DateTime.now().microsecondsSinceEpoch}_$i',
+          title: '$note #${i + 1}',
+          amount: double.parse(amount.toStringAsFixed(2)),
+          type: type,
+          categoryId: cat.id,
+          accountId: acc.id,
+          dateTime: dt,
+        ),
+      );
+    }
+
+    _transactions = <TransactionModel>[...generated, ..._transactions];
+    _invalidateMemoCache();
     notifyListeners();
     _scheduleSave();
   }

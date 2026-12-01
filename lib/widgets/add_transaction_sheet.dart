@@ -20,11 +20,13 @@ class AddTransactionSheet extends StatefulWidget {
     super.key,
     required this.controller,
     this.editingTransaction,
+    this.repeatFrom,
     this.initialType,
   });
 
   final LedgerController controller;
   final TransactionModel? editingTransaction;
+  final TransactionModel? repeatFrom;
   final TransactionType? initialType;
 
   @override
@@ -39,6 +41,8 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
   late final ValueNotifier<String> _amountString;
   final ValueNotifier<String?> _amountError = ValueNotifier<String?>(null);
   final ValueNotifier<bool> _isRemarkFocused = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _continuousMode = ValueNotifier<bool>(false);
+  final ValueNotifier<int> _continuousSavedCount = ValueNotifier<int>(0);
   late final ValueNotifier<String> _selectedCategoryId;
   late final ValueNotifier<String> _selectedAccountId;
   late final ValueNotifier<String> _toAccountId;
@@ -55,13 +59,14 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
     super.initState();
     _remarkFocusNode.addListener(_onRemarkFocusChanged);
     final editing = widget.editingTransaction;
+    final template = editing ?? widget.repeatFrom;
     final accounts = widget.controller.accounts;
 
     final startType =
-        editing?.type ?? widget.initialType ?? TransactionType.expense;
+        template?.type ?? widget.initialType ?? TransactionType.expense;
     _transactionType = ValueNotifier<TransactionType>(startType);
 
-    _remarkController = TextEditingController(text: editing?.title ?? '');
+    _remarkController = TextEditingController(text: template?.title ?? '');
 
     if (editing != null) {
       final raw = editing.amount.toStringAsFixed(2);
@@ -76,17 +81,18 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
         ? widget.controller.incomeCategories.first.id
         : widget.controller.expenseCategories.first.id;
     _selectedCategoryId = ValueNotifier<String>(
-      editing != null && editing.type != TransactionType.transfer
-          ? editing.categoryId
+      template != null && template.type != TransactionType.transfer
+          ? template.categoryId
           : defaultCategoryId,
     );
 
     final firstAccId = accounts.first.id;
     final secondAccId = accounts.length > 1 ? accounts[1].id : firstAccId;
-    _selectedAccountId = ValueNotifier<String>(editing?.accountId ?? firstAccId);
+    _selectedAccountId =
+        ValueNotifier<String>(template?.accountId ?? firstAccId);
     _toAccountId = ValueNotifier<String>(
-      editing?.toAccountId ??
-          (editing?.accountId == secondAccId ? firstAccId : secondAccId),
+      template?.toAccountId ??
+          (template?.accountId == secondAccId ? firstAccId : secondAccId),
     );
 
     if (editing != null) {
@@ -117,6 +123,8 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
     _amountString.dispose();
     _amountError.dispose();
     _isRemarkFocused.dispose();
+    _continuousMode.dispose();
+    _continuousSavedCount.dispose();
     _selectedCategoryId.dispose();
     _selectedAccountId.dispose();
     _toAccountId.dispose();
@@ -304,6 +312,14 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
             type == TransactionType.transfer ? _toAccountId.value : null,
         dateTime: _selectedDateTime.value,
       );
+      if (_continuousMode.value) {
+        HapticFeedback.mediumImpact();
+        _continuousSavedCount.value = _continuousSavedCount.value + 1;
+        _amountString.value = '0';
+        _amountError.value = null;
+        _remarkController.clear();
+        return;
+      }
     }
 
     Navigator.of(context).pop(saved);
@@ -345,19 +361,80 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                     padding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
                     child: Row(
                       children: [
-                        SizedBox(
-                          width: 48,
-                          child: _isEditing
-                              ? Text(
+                        _isEditing
+                            ? SizedBox(
+                                width: 48,
+                                child: Text(
                                   '编辑',
                                   style: TextStyle(
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w500,
                                     color: colorScheme.primary,
                                   ),
-                                )
-                              : null,
-                        ),
+                                ),
+                              )
+                            : ValueListenableBuilder<bool>(
+                                valueListenable: _continuousMode,
+                                builder: (context, continuous, _) {
+                                  return ValueListenableBuilder<int>(
+                                    valueListenable: _continuousSavedCount,
+                                    builder: (context, count, _) {
+                                      return InkWell(
+                                        onTap: () {
+                                          HapticFeedback.selectionClick();
+                                          _continuousMode.value = !continuous;
+                                        },
+                                        borderRadius: BorderRadius.circular(14),
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: continuous
+                                                ? colorScheme.primaryContainer
+                                                : colorScheme
+                                                    .surfaceContainerHigh,
+                                            borderRadius:
+                                                BorderRadius.circular(14),
+                                          ),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 9,
+                                              vertical: 6,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  LucideIcons.repeat,
+                                                  size: 13,
+                                                  color: continuous
+                                                      ? colorScheme
+                                                          .onPrimaryContainer
+                                                      : colorScheme
+                                                          .onSurfaceVariant,
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  count > 0
+                                                      ? '连记 $count'
+                                                      : '连记',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w500,
+                                                    color: continuous
+                                                        ? colorScheme
+                                                            .onPrimaryContainer
+                                                        : colorScheme
+                                                            .onSurfaceVariant,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  );
+                                },
+                              ),
                         Expanded(
                           child: Center(
                             child: ValueListenableBuilder<TransactionType>(

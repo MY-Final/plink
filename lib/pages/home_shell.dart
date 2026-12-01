@@ -28,22 +28,31 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   final ValueNotifier<int> _currentIndex = ValueNotifier<int>(0);
+  final ValueNotifier<bool> _isBackgroundShielded = ValueNotifier<bool>(false);
+  final ScrollController _billsScrollController = ScrollController();
+  final ScrollController _statsScrollController = ScrollController();
   late final List<Widget> _pages;
+  bool _wasPaused = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _pages = <Widget>[
       BillsPage(
         controller: widget.controller,
+        scrollController: _billsScrollController,
         onEditBudget: _showBudgetDialog,
         onEditTransaction: (tx) =>
             _openAddTransactionSheet(editingTransaction: tx),
+        onRepeatTransaction: (tx) =>
+            _openAddTransactionSheet(repeatFrom: tx),
       ),
       StatsPage(
         controller: widget.controller,
+        scrollController: _statsScrollController,
         onEditTransaction: (tx) =>
             _openAddTransactionSheet(editingTransaction: tx),
       ),
@@ -60,13 +69,61 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _wasPaused = true;
+    }
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      if (widget.controller.privacyMode || widget.controller.isLockEnabled) {
+        _isBackgroundShielded.value = true;
+      }
+      return;
+    }
+    if (state == AppLifecycleState.resumed) {
+      _isBackgroundShielded.value = false;
+      if (_wasPaused && widget.controller.isLockEnabled) {
+        widget.controller.lock();
+      }
+      _wasPaused = false;
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _currentIndex.dispose();
+    _isBackgroundShielded.dispose();
+    _billsScrollController.dispose();
+    _statsScrollController.dispose();
     super.dispose();
+  }
+
+  void _onDestinationSelected(int next) {
+    if (next == _currentIndex.value) {
+      HapticFeedback.selectionClick();
+      if (next == 0 && _billsScrollController.hasClients) {
+        _billsScrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+        );
+      } else if (next == 1 && _statsScrollController.hasClients) {
+        _statsScrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+        );
+      }
+      return;
+    }
+    _currentIndex.value = next;
   }
 
   Future<void> _openAddTransactionSheet({
     TransactionModel? editingTransaction,
+    TransactionModel? repeatFrom,
     TransactionType? initialType,
   }) async {
     HapticFeedback.selectionClick();
@@ -85,6 +142,7 @@ class _HomeShellState extends State<HomeShell> {
       builder: (context) => AddTransactionSheet(
         controller: widget.controller,
         editingTransaction: editingTransaction,
+        repeatFrom: repeatFrom,
         initialType: initialType,
       ),
     );
@@ -178,7 +236,21 @@ class _HomeShellState extends State<HomeShell> {
             return AppLockOverlay(controller: widget.controller);
           }
 
-          return Stack(
+          return PopScope(
+            canPop: false,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) return;
+              if (widget.controller.selectedCategoryId != null) {
+                widget.controller.setSelectedCategory(null);
+                return;
+              }
+              if (_currentIndex.value != 0) {
+                _currentIndex.value = 0;
+                return;
+              }
+              SystemNavigator.pop();
+            },
+            child: Stack(
           children: [
             Positioned.fill(
               child: ColoredBox(color: colorScheme.surface),
@@ -267,7 +339,7 @@ class _HomeShellState extends State<HomeShell> {
                   return NavigationBar(
                     elevation: 0,
                     selectedIndex: index,
-                    onDestinationSelected: (next) => _currentIndex.value = next,
+                    onDestinationSelected: _onDestinationSelected,
                     destinations: const [
                       NavigationDestination(
                         icon: Icon(Icons.receipt_long_outlined),
@@ -294,7 +366,48 @@ class _HomeShellState extends State<HomeShell> {
                 },
               ),
             ),
+            ValueListenableBuilder<bool>(
+              valueListenable: _isBackgroundShielded,
+              builder: (context, shielded, _) {
+                if (!shielded) return const SizedBox.shrink();
+                return Positioned.fill(
+                  child: ColoredBox(
+                    color: colorScheme.surface,
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.shield_outlined,
+                            size: 40,
+                            color: colorScheme.primary,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            'Plink',
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w500,
+                              color: colorScheme.onSurface,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '隐私保护已开启',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
           ],
+        ),
         );
       },
       ),

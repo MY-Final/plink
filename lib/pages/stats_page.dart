@@ -10,6 +10,7 @@ import '../utils/formatters.dart';
 import '../widgets/common/app_bottom_sheet.dart';
 import '../widgets/common/m3_segmented_switch.dart';
 import '../widgets/common/transaction_tile.dart';
+import '../widgets/ledger_skeleton.dart';
 
 /// Statistics tab with interactive Expense/Income Donut chart and drill-down category detail sheets.
 class StatsPage extends StatefulWidget {
@@ -17,10 +18,12 @@ class StatsPage extends StatefulWidget {
     super.key,
     required this.controller,
     required this.onEditTransaction,
+    this.scrollController,
   });
 
   final LedgerController controller;
   final ValueChanged<TransactionModel> onEditTransaction;
+  final ScrollController? scrollController;
 
   @override
   State<StatsPage> createState() => _StatsPageState();
@@ -200,8 +203,17 @@ class _StatsPageState extends State<StatsPage>
           _selectedCategoryId.value = null;
         }
 
-        return CustomScrollView(
-          slivers: [
+        return AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          child: widget.controller.isLoading
+              ? const LedgerSkeleton(
+                  key: ValueKey('stats_skeleton'),
+                  isStats: true,
+                )
+              : CustomScrollView(
+                  key: const ValueKey('stats_content'),
+                  controller: widget.scrollController,
+                  slivers: [
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 32),
               sliver: SliverToBoxAdapter(
@@ -334,6 +346,7 @@ class _StatsPageState extends State<StatsPage>
               ),
             ),
           ],
+        ),
         );
       },
     );

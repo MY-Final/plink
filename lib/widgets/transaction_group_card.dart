@@ -16,12 +16,14 @@ class TransactionGroupCard extends StatelessWidget {
     required this.controller,
     required this.onEditTransaction,
     required this.onDeleteTransaction,
+    this.onRepeatTransaction,
   });
 
   final TransactionGroup group;
   final LedgerController controller;
   final ValueChanged<TransactionModel> onEditTransaction;
   final ValueChanged<TransactionModel> onDeleteTransaction;
+  final ValueChanged<TransactionModel>? onRepeatTransaction;
 
   Future<void> _showTransactionActions(
     BuildContext context,
@@ -232,6 +234,9 @@ class TransactionGroupCard extends StatelessWidget {
                 onTap: () =>
                     _showTransactionActions(context, group.transactions[i]),
                 onDelete: () => onDeleteTransaction(group.transactions[i]),
+                onRepeat: onRepeatTransaction != null
+                    ? () => onRepeatTransaction!(group.transactions[i])
+                    : null,
               ),
             ],
           ],

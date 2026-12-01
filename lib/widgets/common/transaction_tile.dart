@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../models/transaction_model.dart';
 import '../../models/transaction_type.dart';
@@ -14,6 +15,7 @@ class TransactionTile extends StatelessWidget {
     required this.controller,
     required this.onTap,
     this.onDelete,
+    this.onRepeat,
     this.showFullDate = false,
   });
 
@@ -21,6 +23,7 @@ class TransactionTile extends StatelessWidget {
   final LedgerController controller;
   final VoidCallback onTap;
   final VoidCallback? onDelete;
+  final VoidCallback? onRepeat;
   final bool showFullDate;
 
   @override
@@ -128,39 +131,84 @@ class TransactionTile extends StatelessWidget {
       ),
     );
 
-    if (onDelete == null) return row;
+    if (onDelete == null && onRepeat == null) return row;
 
-    return Dismissible(
-      key: ValueKey<String>(transaction.id),
-      direction: DismissDirection.endToStart,
-      onDismissed: (_) => onDelete!(),
-      background: DecoratedBox(
-        decoration: BoxDecoration(color: colorScheme.errorContainer),
-        child: Align(
-          alignment: Alignment.centerRight,
-          child: Padding(
-            padding: const EdgeInsets.only(right: 22),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  LucideIcons.trash2,
-                  size: 18,
-                  color: colorScheme.onErrorContainer,
+    final direction = (onDelete != null && onRepeat != null)
+        ? DismissDirection.horizontal
+        : onRepeat != null
+            ? DismissDirection.startToEnd
+            : DismissDirection.endToStart;
+
+    final repeatBg = DecoratedBox(
+      decoration: BoxDecoration(color: colorScheme.primaryContainer),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 22),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                LucideIcons.repeat,
+                size: 18,
+                color: colorScheme.onPrimaryContainer,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '再记一笔',
+                style: TextStyle(
+                  fontWeight: FontWeight.w500,
+                  color: colorScheme.onPrimaryContainer,
                 ),
-                const SizedBox(width: 6),
-                Text(
-                  '删除',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w500,
-                    color: colorScheme.onErrorContainer,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
+    );
+
+    final deleteBg = DecoratedBox(
+      decoration: BoxDecoration(color: colorScheme.errorContainer),
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: Padding(
+          padding: const EdgeInsets.only(right: 22),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                LucideIcons.trash2,
+                size: 18,
+                color: colorScheme.onErrorContainer,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '删除',
+                style: TextStyle(
+                  fontWeight: FontWeight.w500,
+                  color: colorScheme.onErrorContainer,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    return Dismissible(
+      key: ValueKey<String>(transaction.id),
+      direction: direction,
+      confirmDismiss: (dir) async {
+        if (dir == DismissDirection.startToEnd) {
+          HapticFeedback.lightImpact();
+          onRepeat?.call();
+          return false;
+        }
+        return onDelete != null;
+      },
+      onDismissed: (_) => onDelete?.call(),
+      background: onRepeat != null ? repeatBg : deleteBg,
+      secondaryBackground: (onRepeat != null && onDelete != null) ? deleteBg : null,
       child: row,
     );
   }

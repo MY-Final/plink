@@ -5,6 +5,8 @@ import '../state/ledger_controller.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/account_editor_sheet.dart';
+import '../widgets/common/app_bottom_sheet.dart';
+import '../widgets/common/transaction_tile.dart';
 
 /// Accounts tab with net worth overview, quick transfer & add account actions, and tap-to-edit accounts.
 class AccountsPage extends StatefulWidget {
@@ -31,6 +33,123 @@ class _AccountsPageState extends State<AccountsPage>
       context: context,
       controller: widget.controller,
       editingAccount: editing,
+    );
+  }
+
+  Future<void> _openAccountLedgerSheet(AccountModel account) async {
+    await showAppBottomSheet<void>(
+      context: context,
+      title: account.name,
+      leading: Padding(
+        padding: const EdgeInsets.only(right: 10),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: account.containerColor,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: SizedBox(
+            width: 32,
+            height: 32,
+            child: Icon(account.icon, size: 16, color: account.iconColor),
+          ),
+        ),
+      ),
+      trailing: TextButton.icon(
+        onPressed: () {
+          Navigator.of(context).pop();
+          _openAccountEditor(editing: account);
+        },
+        icon: const Icon(LucideIcons.pencil, size: 15),
+        label: const Text('编辑账户'),
+      ),
+      wrapInScrollView: false,
+      maxHeightFactor: 0.72,
+      builder: (sheetContext) {
+        final colorScheme = Theme.of(sheetContext).colorScheme;
+        return ListenableBuilder(
+          listenable: widget.controller,
+          builder: (context, _) {
+            final entries = widget.controller
+                .searchAllTransactions('')
+                .where(
+                  (tx) =>
+                      tx.accountId == account.id || tx.toAccountId == account.id,
+                )
+                .toList(growable: false);
+            final privacy = widget.controller.privacyMode;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                  child: Row(
+                    children: [
+                      Text(
+                        '共 ${entries.length} 笔关联流水',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        privacy
+                            ? '****'
+                            : '当前余额 ¥${LedgerFormatters.formatAmount(account.balance)}',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: colorScheme.onSurface,
+                        ).merge(AppTheme.tabularStyle),
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(
+                  height: 1,
+                  color: colorScheme.outlineVariant.withValues(alpha: 0.4),
+                ),
+                if (entries.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 40),
+                    child: Text(
+                      '该账户暂无关联流水',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  )
+                else
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      itemCount: entries.length,
+                      separatorBuilder: (_, _) => Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: Divider(
+                          height: 1,
+                          thickness: 0.6,
+                          color: colorScheme.outlineVariant
+                              .withValues(alpha: 0.35),
+                        ),
+                      ),
+                      itemBuilder: (context, index) {
+                        return TransactionTile(
+                          transaction: entries[index],
+                          controller: widget.controller,
+                          showFullDate: true,
+                          onTap: () {},
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 
@@ -209,7 +328,7 @@ class _AccountsPageState extends State<AccountsPage>
                     ),
                     const Spacer(),
                     Text(
-                      '点击账户可编辑余额',
+                      '点击账户查看流水或编辑',
                       style: TextStyle(
                         fontSize: 12,
                         color: colorScheme.onSurfaceVariant,
@@ -243,7 +362,7 @@ class _AccountsPageState extends State<AccountsPage>
                         final account = accounts[index];
                         final isNegative = account.balance < 0;
                         return InkWell(
-                          onTap: () => _openAccountEditor(editing: account),
+                          onTap: () => _openAccountLedgerSheet(account),
                           borderRadius: BorderRadius.vertical(
                             top: index == 0
                                 ? const Radius.circular(24)

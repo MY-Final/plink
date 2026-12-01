@@ -35,13 +35,109 @@ class _ProfilePageState extends State<ProfilePage>
   @override
   bool get wantKeepAlive => true;
 
-  void _resetDemo(BuildContext context) {
+  Future<void> _resetDemo(BuildContext context) async {
+    final colorScheme = Theme.of(context).colorScheme;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.45),
+      builder: (dialogContext) => AlertDialog(
+        elevation: 0,
+        title: const Text('重置演示数据'),
+        content: const Text('确定重置为初始演示账单吗？当前本地记录与自定义设置将被覆盖。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: colorScheme.error,
+              foregroundColor: colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('确定重置'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
     widget.controller.resetDemoData();
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         const SnackBar(content: Text('已重置演示账单数据')),
       );
+  }
+
+  Future<void> _openDeveloperPanel() async {
+    HapticFeedback.mediumImpact();
+    await showAppBottomSheet<void>(
+      context: context,
+      title: 'DX 性能压测面板',
+      trailing: IconButton(
+        onPressed: () => Navigator.of(context).pop(),
+        icon: const Icon(LucideIcons.x, size: 20),
+      ),
+      builder: (sheetContext) {
+        final colorScheme = Theme.of(sheetContext).colorScheme;
+        return ListenableBuilder(
+          listenable: widget.controller,
+          builder: (context, _) {
+            final txCount = widget.controller.searchAllTransactions('').length;
+            final jsonKb =
+                (widget.controller.exportBackupJson().length / 1024)
+                    .toStringAsFixed(1);
+            final loadMs = widget.controller.lastLoadDurationMs;
+
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DecoratedBox(
+                    decoration: AppTheme.cardDecoration(
+                      colorScheme,
+                      radius: 18,
+                      backgroundColor: colorScheme.surfaceContainerLow,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        children: [
+                          _DevMetricRow(label: '当前账单总数', value: '$txCount 笔'),
+                          const SizedBox(height: 10),
+                          _DevMetricRow(label: 'JSON 体积', value: '$jsonKb KB'),
+                          const SizedBox(height: 10),
+                          _DevMetricRow(label: '最近磁盘加载耗时', value: '$loadMs ms'),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      widget.controller
+                          .generateStressTestTransactions(count: 1000);
+                      ScaffoldMessenger.of(this.context)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          const SnackBar(
+                            content: Text('已注入 1,000 条模拟账单用于性能测试'),
+                          ),
+                        );
+                    },
+                    icon: const Icon(LucideIcons.zap, size: 17),
+                    label: const Text('生成 1,000 条模拟账单'),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   Future<void> _pickBillingStartDay() async {
@@ -195,6 +291,7 @@ class _ProfilePageState extends State<ProfilePage>
                 child: InkWell(
                   onTap: () =>
                       showProfileEditorSheet(context, widget.controller),
+                  onLongPress: _openDeveloperPanel,
                   borderRadius: BorderRadius.circular(26),
                   child: DecoratedBox(
                     decoration: BoxDecoration(
@@ -549,6 +646,41 @@ class _SettingsTile extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _DevMetricRow extends StatelessWidget {
+  const _DevMetricRow({
+    required this.label,
+    required this.value,
+  });
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 13.5,
+            color: colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const Spacer(),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+            color: colorScheme.onSurface,
+          ).merge(AppTheme.tabularStyle),
+        ),
+      ],
     );
   }
 }

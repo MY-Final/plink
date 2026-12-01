@@ -1,13 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'pages/home_shell.dart';
 import 'state/ledger_controller.dart';
 import 'theme/app_theme.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final controller = LedgerController();
-  await controller.loadFromDisk();
+  unawaited(controller.loadFromDisk());
   runApp(PlinkLedgerApp(controller: controller));
 }
 
